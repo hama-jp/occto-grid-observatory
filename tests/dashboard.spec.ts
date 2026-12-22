@@ -135,6 +135,20 @@ test("network flow chart keeps visible motion on major lines", async ({ page }) 
   await expectLocatorToContainMotion(chart, 0.0025);
 });
 
+test("grid map fills its panel and keeps map marks small when zoomed", async ({ page }) => {
+  await waitForDashboardReady(page);
+  await openView(page, "送電網");
+  const chart = page.getByTestId("network-flow-chart");
+  await waitForChartSurface(chart);
+  const [panelBox, chartBox] = [await page.getByTestId("grid-map-panel").boundingBox(), await chart.boundingBox()];
+  expect(chartBox!.width).toBeGreaterThan(panelBox!.width * 0.9);
+  await expect(page.getByTestId("southwest-islands-inset")).toBeVisible();
+  const unscaled = await page.getByTestId("network-flow-overlay-roam").locator("path, rect").evaluateAll(
+    (nodes) => nodes.filter((node) => node.getAttribute("vector-effect") !== "non-scaling-stroke").length,
+  );
+  expect(unscaled).toBe(0);
+});
+
 test("network overlay tracks graph roam transforms", async ({ page }) => {
   await waitForDashboardReady(page);
   await openView(page, "送電網");

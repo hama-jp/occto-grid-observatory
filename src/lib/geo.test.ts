@@ -222,6 +222,13 @@ describe("geoToCanvas", () => {
     const west = geoToCanvas(35, 125);
     expect(east.x).toBeGreaterThan(west.x);
   });
+  test("draws Okinawa in the inset, away from Kyushu and inside the map", () => {
+    const naha = geoToCanvas(26.21, 127.68);
+    const kagoshima = geoToCanvas(31.6, 130.55);
+    expect(naha.y).toBeLessThan(kagoshima.y);
+    expect(naha.x).toBeGreaterThan(MAP_VIEWBOX.padding);
+    expect(naha.y).toBeGreaterThan(MAP_VIEWBOX.padding);
+  });
 });
 
 // ---------- clampPointToMapBounds ----------

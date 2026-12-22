@@ -2,7 +2,7 @@
  * Core coordinate conversion, station name normalization, and node classification.
  */
 
-import { MAP_VIEWBOX, JAPAN_GEO_BOUNDS, FLOW_AREA_NAME_SET } from "./constants";
+import { MAP_VIEWBOX, JAPAN_GEO_BOUNDS, FLOW_AREA_NAME_SET, SOUTHWEST_ISLANDS_INSET } from "./constants";
 import { clamp } from "./formatters";
 
 // ---------------------------------------------------------------------------
@@ -28,7 +28,10 @@ export type StationLocationRecord = {
 // Coordinate conversion
 // ---------------------------------------------------------------------------
 
-export function geoToCanvas(lat: number, lon: number): { x: number; y: number } {
+export function geoToCanvas(rawLat: number, rawLon: number): { x: number; y: number } {
+  const inset = rawLat < SOUTHWEST_ISLANDS_INSET.latMax && rawLon < SOUTHWEST_ISLANDS_INSET.lonMax;
+  const lat = inset ? rawLat + SOUTHWEST_ISLANDS_INSET.latShift : rawLat;
+  const lon = inset ? rawLon + SOUTHWEST_ISLANDS_INSET.lonShift : rawLon;
   const xRatio = (lon - JAPAN_GEO_BOUNDS.lonMin) / (JAPAN_GEO_BOUNDS.lonMax - JAPAN_GEO_BOUNDS.lonMin);
   const yRatio = (JAPAN_GEO_BOUNDS.latMax - lat) / (JAPAN_GEO_BOUNDS.latMax - JAPAN_GEO_BOUNDS.latMin);
   return {
