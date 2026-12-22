@@ -4,7 +4,7 @@
 
 import { promises as fs } from "node:fs";
 import path from "node:path";
-import { chromium, type Download, type Page } from "playwright";
+import { chromium, type Browser, type BrowserContext, type Download, type Page } from "playwright";
 import {
   HKS_BASE,
   OCCTO_LOGIN_URL,
@@ -115,90 +115,133 @@ async function downloadFlowCsvForSingleArea(
   }
 }
 
-async function downloadIntertieCsvByLine(targetDate: string, rawDir: string): Promise<string[]> {
+type IntertieOption = { value: string; label: string; index: number };
+
+const INTERTIE_MAX_ROUNDS = 3;
+
+async function openIntertiePage(browser: Browser): Promise<{ context: BrowserContext; page: Page }> {
+  const context = await browser.newContext({ acceptDownloads: true });
+  try {
+    const page = await context.newPage();
+    await page.goto(OCCTO_LOGIN_URL, { waitUntil: "domcontentloaded" });
+    await page.locator("#menu1-1").click();
+
+    const popupPromise = context.waitForEvent("page");
+    await page.locator("#menu1-1-3-1").click();
+    const intertiePage = await popupPromise;
+    await intertiePage.waitForLoadState("domcontentloaded");
+    await intertiePage.waitForSelector("#tgtRkl", { timeout: 60_000 });
+    return { context, page: intertiePage };
+  } catch (error: unknown) {
+    await context.close();
+    throw error;
+  }
+}
+
+export async function downloadIntertieCsvByLine(targetDate: string, rawDir: string): Promise<string[]> {
   return retryOperation(`intertie ${targetDate}`, async () => {
     const browser = await chromium.launch({ headless: true });
-    const context = await browser.newContext({ acceptDownloads: true });
-    const page = await context.newPage();
-    const outputFiles: string[] = [];
+    const outputFiles = new Map<number, string>();
 
     try {
-      await page.goto(OCCTO_LOGIN_URL, { waitUntil: "domcontentloaded" });
-      await page.locator("#menu1-1").click();
-
-      const popupPromise = context.waitForEvent("page");
-      await page.locator("#menu1-1-3-1").click();
-      const intertiePage = await popupPromise;
-      await intertiePage.waitForLoadState("domcontentloaded");
-      await intertiePage.waitForSelector("#tgtRkl", { timeout: 60_000 });
-
-      const options = await intertiePage.evaluate(() =>
+      let session = await openIntertiePage(browser);
+      const options: IntertieOption[] = await session.page.evaluate(() =>
         Array.from(document.querySelectorAll<HTMLSelectElement>("#tgtRkl option"))
           .map((option) => ({
             value: option.value.trim(),
             label: option.textContent?.trim() ?? "",
           }))
-          .filter((option) => option.value.length > 0),
+          .filter((option) => option.value.length > 0)
+          .map((option, index) => ({ ...option, index })),
       );
 
-      for (let i = 0; i < options.length; i += 1) {
-        const option = options[i];
-        console.log(`[ingest] downloading intertie csv for ${option.label}`);
-        try {
-          await intertiePage.fill("#spcDay", targetDate);
-          await intertiePage.selectOption("#tgtRkl", option.value);
-          await intertiePage.locator("#searchBtn").click();
-          await intertiePage.waitForLoadState("networkidle").catch(() => {});
-
-          const csvButton = intertiePage.locator("#csvBtn");
-          await intertiePage.waitForTimeout(700);
-          if (!(await csvButton.isEnabled())) {
-            console.log(`[ingest] skip intertie csv (no data): ${option.label}`);
-            continue;
-          }
-
-          const download = await captureDownload(
-            intertiePage,
-            async () => {
-              await csvButton.click();
-              const okButton = intertiePage.locator('.ui-dialog-buttonset button:has-text("OK")').first();
-              await okButton.click({ timeout: 10_000 }).catch(() => {});
-              await intertiePage.locator(".ui-widget-overlay").first().waitFor({ state: "hidden" }).catch(() => {});
-            },
-            30_000,
+      let pending = options;
+      for (let round = 1; round <= INTERTIE_MAX_ROUNDS && pending.length > 0; round += 1) {
+        if (round > 1) {
+          console.warn(
+            `[ingest] retry ${round}/${INTERTIE_MAX_ROUNDS}: intertie ${targetDate} (${pending.map((option) => option.label).join(", ")})`,
           );
+        }
+        const unresolved: IntertieOption[] = [];
 
-          const fileIndex = String(i + 1).padStart(2, "0");
-          const safeLabel = sanitizeFilePart(option.label);
-          const outputPath = path.join(
-            rawDir,
-            `intertie-${targetDate.replaceAll("/", "")}-${fileIndex}-${safeLabel}.csv`,
-          );
-          await download.saveAs(outputPath);
-          outputFiles.push(outputPath);
-          console.log(`[ingest] downloaded intertie csv for ${option.label}`);
-        } catch (error: unknown) {
-          const detail = error instanceof Error ? error.message : String(error);
-          console.warn(`[ingest] skip intertie csv for ${option.label}: ${detail}`);
-
-          const cancelButton = intertiePage
-            .locator('.ui-dialog-buttonset button:has-text("cancel"), .ui-dialog-titlebar-close')
-            .first();
-          if (await cancelButton.isVisible().catch(() => false)) {
-            await cancelButton.click().catch(() => {});
+        for (const option of pending) {
+          try {
+            const outputPath = await downloadIntertieCsvForLine(session.page, targetDate, rawDir, option);
+            if (outputPath) {
+              outputFiles.set(option.index, outputPath);
+              console.log(`[ingest] downloaded intertie csv for ${option.label}`);
+            } else {
+              console.log(`[ingest] intertie csv not available: ${option.label}`);
+              unresolved.push(option);
+            }
+            await session.page.waitForTimeout(800);
+          } catch (error: unknown) {
+            const detail = error instanceof Error ? error.message : String(error);
+            console.warn(`[ingest] intertie csv failed for ${option.label}: ${detail}`);
+            unresolved.push(option);
+            // 失敗後は確認ダイアログが残って以降の操作を塞ぐため、画面を開き直す。
+            await session.context.close();
+            session = await openIntertiePage(browser);
           }
-          await intertiePage.keyboard.press("Escape").catch(() => {});
         }
 
-        await intertiePage.waitForTimeout(800);
+        pending = unresolved;
+        // 2回続けて1区分も取れなければ未公表とみなし、それ以上は再試行しない。
+        if (outputFiles.size === 0 && round > 1) {
+          break;
+        }
       }
 
-      return outputFiles;
+      if (pending.length > 0) {
+        console.warn(
+          `[ingest] intertie incomplete for ${targetDate}: ${outputFiles.size}/${options.length} (missing: ${pending.map((option) => option.label).join(", ")})`,
+        );
+      }
+
+      return Array.from(outputFiles.entries())
+        .sort(([left], [right]) => left - right)
+        .map(([, outputPath]) => outputPath);
     } finally {
-      await context.close();
       await browser.close();
     }
   });
+}
+
+/** 1区分のCSVを保存する。CSVボタンが有効にならない（データなし）場合は null。 */
+async function downloadIntertieCsvForLine(
+  page: Page,
+  targetDate: string,
+  rawDir: string,
+  option: IntertieOption,
+): Promise<string | null> {
+  await page.fill("#spcDay", targetDate);
+  await page.selectOption("#tgtRkl", option.value);
+  await page.locator("#searchBtn").click();
+  await page.waitForLoadState("networkidle").catch(() => {});
+
+  const csvButton = page.locator("#csvBtn");
+  await page.waitForTimeout(700);
+  if (!(await csvButton.isEnabled())) {
+    return null;
+  }
+
+  const download = await captureDownload(
+    page,
+    async () => {
+      await csvButton.click();
+      const okButton = page.locator('.ui-dialog-buttonset button:has-text("OK")').first();
+      await okButton.click({ timeout: 10_000 }).catch(() => {});
+      await page.locator(".ui-widget-overlay").first().waitFor({ state: "hidden" }).catch(() => {});
+    },
+    30_000,
+  );
+
+  const outputPath = path.join(
+    rawDir,
+    `intertie-${targetDate.replaceAll("/", "")}-${String(option.index + 1).padStart(2, "0")}-${sanitizeFilePart(option.label)}.csv`,
+  );
+  await download.saveAs(outputPath);
+  return outputPath;
 }
 
 async function downloadReserveJson(targetDate: string, rawDir: string): Promise<string> {

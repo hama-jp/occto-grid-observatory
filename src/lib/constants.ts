@@ -123,3 +123,11 @@ export const JAPAN_GEO_BOUNDS = {
   lonMin: 122.8,
   lonMax: 146.2,
 };
+
+/** 送電網マップの初期表示範囲（北海道〜九州）。沖縄は本土と系統がつながっていないため含めない */
+export const MAINLAND_GEO_BOUNDS = {
+  latMin: 30.9,
+  latMax: 45.6,
+  lonMin: 129.3,
+  lonMax: 145.9,
+};

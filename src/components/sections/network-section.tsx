@@ -3,7 +3,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { EmptyState, Legend, Panel } from "@/components/ui/dashboard-ui";
 import { ResponsiveECharts } from "@/components/ui/responsive-echarts";
-import { MAP_VIEWBOX } from "@/lib/constants";
 import { flowRampColor, formatMw } from "@/lib/chart-options/shared";
 import { formatSlotRange, type DashboardModel } from "@/lib/dashboard-computations";
 import {
@@ -11,6 +10,7 @@ import {
   attachNetworkFlowChartRoamHook,
   buildJapanGuideSvgPaths,
   DEFAULT_NETWORK_OVERLAY_VIEWPORT,
+  fitNetworkChartToMainland,
   formatSvgMatrixTransform,
   isNetworkPowerPlantSource,
   readNetworkOverlayViewport,
@@ -81,7 +81,7 @@ export function GridMap({ model, slot, isDark }: { model: DashboardModel; slot: 
       title="送電網マップ"
       slot={slot}
       testId="grid-map-panel"
-      note="両端の変電所を特定できた線だけを描いています。位置は概略です。発電所がどの変電所につながるかは公開データで確定できないため、線では結んでいません。ドラッグで移動、ホイールで拡大できます。"
+      note="両端の変電所を特定できた線だけを描いています。位置は概略です。発電所がどの変電所につながるかは公開データで確定できないため、線では結んでいません。ドラッグで移動、ホイールで拡大できます。本土と系統がつながっていない沖縄は、地図を右上へドラッグすると見られます。"
     >
       {!published ? <EmptyState>この時刻の潮流は、まだ公表されていません。</EmptyState> : (
         <>
@@ -93,11 +93,11 @@ export function GridMap({ model, slot, isDark }: { model: DashboardModel; slot: 
             { label: "変換所", color: "#6a4ce2" },
             { label: "発電所（大きさは日量）", color: "#f2a600" },
           ]} />
-          <div data-testid="network-flow-chart" role="img" aria-label="送電網の潮流マップ" className="relative mx-auto max-w-[840px] overflow-hidden rounded-lg bg-canvas" style={{ aspectRatio: `${MAP_VIEWBOX.width} / ${MAP_VIEWBOX.height}` }} ref={hostRef}>
+          <div data-testid="network-flow-chart" role="img" aria-label="送電網の潮流マップ" className="relative aspect-[9/10] overflow-hidden rounded-lg bg-canvas md:aspect-auto md:h-[clamp(480px,calc(100dvh-13rem),1100px)]" ref={hostRef}>
             <ResponsiveECharts
               option={option}
               style={{ height: "100%" }}
-              onChartReady={register}
+              onChartReady={(chart) => { fitNetworkChartToMainland(chart); register(chart); }}
               onEvents={{
                 finished: (_event: unknown, chart: unknown) => register(chart),
                 graphRoam: (_event: unknown, chart: unknown) => register(chart),
@@ -113,14 +113,14 @@ export function GridMap({ model, slot, isDark }: { model: DashboardModel; slot: 
             >
               <g data-testid="network-flow-overlay-roam" transform={formatSvgMatrixTransform(viewport.roam)}>
                 {JAPAN_PATHS.map((island) => (
-                  <path key={island.name} d={island.d} fill="var(--ink-2)" fillOpacity={0.07} stroke="var(--ink-2)" strokeOpacity={0.3} />
+                  <path key={island.name} d={island.d} fill="var(--ink-2)" fillOpacity={0.07} stroke="var(--ink-2)" strokeOpacity={0.3} vectorEffect="non-scaling-stroke" />
                 ))}
                 {[...majorFlowAnimationPaths, ...intertieAnimationPaths].map((path) => {
                   const color = path.kind === "intertie" ? INTERTIE_COLOR : flowRampColor(path.magnitude, isDark);
                   return (
                     <g key={path.id} stroke={color}>
-                      <path d={path.d} strokeOpacity={0.35} strokeWidth={path.strokeWidth + 1} />
-                      <path d={path.d} strokeWidth={path.strokeWidth} strokeDasharray="14 13" className="flow-dash" />
+                      <path d={path.d} vectorEffect="non-scaling-stroke" strokeOpacity={0.35} strokeWidth={path.strokeWidth + 1} />
+                      <path d={path.d} vectorEffect="non-scaling-stroke" strokeWidth={path.strokeWidth} strokeDasharray="14 13" className="flow-dash" />
                     </g>
                   );
                 })}

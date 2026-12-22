@@ -59,8 +59,8 @@ export function IntertieSection({ model, area, slot, isDark, onSelectSlot }: {
         ) : null}
         {allZero.length > 0 ? (
           <p className="mt-5 border-t border-line pt-3 text-sm">
-            <b>公表値が終日0の線:</b> {allZero.map((line) => `${line.shortName}（${line.sourceArea}・${line.targetArea}間）`).join("、")}
-            <span className="block text-[13px] text-ink-2">停止中なのか、この区分では計測していないのかを公開データから区別できないため、「0 MWの潮流」としては扱いません。</span>
+            <b>公表値がない線:</b> {allZero.map((line) => `${line.shortName}（${line.sourceArea}・${line.targetArea}間）`).join("、")}
+            <span className="block text-[13px] text-ink-2">OCCTOの公表データで、この日の潮流実績が終日空欄（または0）の線です。「0 MWの潮流」としては扱いません。</span>
           </p>
         ) : null}
       </Panel>

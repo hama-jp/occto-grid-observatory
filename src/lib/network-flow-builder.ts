@@ -327,7 +327,11 @@ export function buildFlowNetworkOption(
         type: "graph",
         layout: "none",
         roam: true,
+        // 拡大しても点の大きさを変えず、密集した地域を見分けられるようにする
+        nodeScaleRatio: 0,
         draggable: false,
+        // 表示領域の縦横比が変わっても、地図の形は保つ
+        preserveAspect: true,
         left: 0,
         top: 0,
         right: 0,

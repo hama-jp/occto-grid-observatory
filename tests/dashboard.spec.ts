@@ -135,6 +135,19 @@ test("network flow chart keeps visible motion on major lines", async ({ page }) 
   await expectLocatorToContainMotion(chart, 0.0025);
 });
 
+test("grid map fills its panel and keeps map marks small when zoomed", async ({ page }) => {
+  await waitForDashboardReady(page);
+  await openView(page, "送電網");
+  const chart = page.getByTestId("network-flow-chart");
+  await waitForChartSurface(chart);
+  const [panelBox, chartBox] = [await page.getByTestId("grid-map-panel").boundingBox(), await chart.boundingBox()];
+  expect(chartBox!.width).toBeGreaterThan(panelBox!.width * 0.9);
+  const unscaled = await page.getByTestId("network-flow-overlay-roam").locator("path").evaluateAll(
+    (nodes) => nodes.filter((node) => node.getAttribute("vector-effect") !== "non-scaling-stroke").length,
+  );
+  expect(unscaled).toBe(0);
+});
+
 test("network overlay tracks graph roam transforms", async ({ page }) => {
   await waitForDashboardReady(page);
   await openView(page, "送電網");
@@ -184,6 +197,15 @@ test("network overlay tracks graph roam transforms", async ({ page }) => {
   });
 
   await expect.poll(async () => await overlayRoam.getAttribute("transform")).not.toBe(beforeZoomTransform);
+
+  // 時刻を変えても、利用者が動かした位置と倍率を保つ
+  await page.waitForTimeout(600);
+  const roamed = await overlayRoam.getAttribute("transform");
+  const slotLabel = await page.getByTestId("selected-slot").innerText();
+  await page.getByRole("slider").press("ArrowLeft");
+  await expect(page.getByTestId("selected-slot")).not.toHaveText(slotLabel);
+  await page.waitForTimeout(800);
+  expect(await overlayRoam.getAttribute("transform")).toBe(roamed);
 });
 
 test("chart panels keep visible signal", async ({ page }) => {
@@ -227,7 +249,7 @@ test("missing interties are not shown as zero flow", async ({ page }) => {
   await expect(page.getByTestId("area-table").getByRole("row", { name: /^九州/ })).toContainText("連系線データ欠測");
 });
 
-test("interties published as zero all day are listed separately", async ({ page }) => {
+test("interties without published values are listed separately", async ({ page }) => {
   await page.route("**/data/normalized/dashboard-20260325.json", (route) => route.fulfill({
     contentType: "application/json; charset=utf-8",
     body: buildMockDashboardDatePayload("2026/03/25", (fixture) => {
@@ -239,7 +261,7 @@ test("interties published as zero all day are listed separately", async ({ page 
   }));
   await waitForDashboardReady(page, "?date=2026-03-25&view=intertie");
   const panel = page.getByTestId("intertie-panel");
-  await expect(panel.getByText(/公表値が終日0の線/)).toBeVisible();
+  await expect(panel.getByText(/公表値がない線/)).toBeVisible();
   await expect(panel.getByRole("heading", { level: 3, name: "越前嶺南線" })).toHaveCount(0);
 });
 
