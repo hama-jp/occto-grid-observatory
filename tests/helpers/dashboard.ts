@@ -28,16 +28,21 @@ export async function waitForChartSurface(locator: Locator): Promise<void> {
   await expect(surface).toBeVisible();
 }
 
-export async function waitForDashboardReady(page: Page): Promise<void> {
-  await page.goto("./");
-  await expect(page.getByRole("heading", { level: 1, name: "発電実績 ×送電潮流実績 ダッシュボード" })).toBeVisible();
-  await waitForChartSurface(page.getByTestId("generation-trend-chart"));
-  await waitForChartSurface(page.getByTestId("reserve-trend-chart"));
-  await waitForChartSurface(page.getByTestId("demand-current-chart"));
-  await waitForChartSurface(page.getByTestId("reserve-current-chart"));
-  await waitForChartSurface(page.getByTestId("source-composition-chart"));
-  await waitForChartSurface(page.getByTestId("area-total-generation-chart"));
-  await waitForChartSurface(page.getByTestId("inter-area-flow-chart"));
+export type ViewName = "概要" | "需給" | "発電" | "連系線" | "送電網" | "データ";
+
+export async function waitForDashboardReady(page: Page, search = ""): Promise<void> {
+  await page.goto(`./${search}`);
+  await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+  await expect(page.getByRole("navigation", { name: "表示切替" })).toBeVisible();
+  if (!search.includes("view=")) {
+    await waitForChartSurface(page.getByTestId("generation-trend-chart"));
+  }
+}
+
+export async function openView(page: Page, name: ViewName): Promise<void> {
+  const button = page.getByRole("navigation", { name: "表示切替" }).getByRole("button", { name, exact: true });
+  await button.click();
+  await expect(button).toHaveAttribute("aria-current", "page");
 }
 
 export async function expectLocatorToContainChartSignal(locator: Locator, minimumSignalRatio: number): Promise<void> {
@@ -90,7 +95,10 @@ export async function expectLocatorToContainMotion(locator: Locator, minimumMoti
   expect(movingPixels / totalPixels).toBeGreaterThan(minimumMotionRatio);
 }
 
-export function buildMockDashboardDatePayload(targetDate: string): string {
+export function buildMockDashboardDatePayload(
+  targetDate: string,
+  mutate: (fixture: DashboardFixture) => void = () => undefined,
+): string {
   const fixture = JSON.parse(readFileSync(FIXTURE_FILE, "utf-8")) as DashboardFixture;
   const dateStamp = targetDate.replaceAll("/", "-");
   fixture.meta = {
@@ -98,5 +106,6 @@ export function buildMockDashboardDatePayload(targetDate: string): string {
     targetDate,
     fetchedAt: `${dateStamp}T12:00:00+09:00`,
   };
+  mutate(fixture);
   return JSON.stringify(fixture);
 }

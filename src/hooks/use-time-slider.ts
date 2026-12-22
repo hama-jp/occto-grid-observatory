@@ -1,23 +1,16 @@
 "use client";
 
-import { useState } from "react";
-import { clamp } from "@/lib/formatters";
+import { useEffect, useState } from "react";
 
-const DEFAULT_SNAPSHOT_SLOT_INDEX = 34; // 17:00
+/** 再生中、一定間隔で次のコマへ進める */
+export function usePlayback(slot: number, lastSlot: number, onChange: (slot: number) => void) {
+  const [playing, setPlaying] = useState(false);
 
-export function useTimeSlider(flowSlotLabels: string[]) {
-  const maxFlowSlotIndex = Math.max(flowSlotLabels.length - 1, 0);
-  const [networkFlowSlotIndex, setNetworkFlowSlotIndex] = useState<number>(
-    Math.min(DEFAULT_SNAPSHOT_SLOT_INDEX, maxFlowSlotIndex),
-  );
+  useEffect(() => {
+    if (!playing) return;
+    const timer = setTimeout(() => onChange(slot >= lastSlot ? 0 : slot + 1), 700);
+    return () => clearTimeout(timer);
+  }, [playing, slot, lastSlot, onChange]);
 
-  const clampedNetworkFlowSlotIndex = clamp(Math.round(networkFlowSlotIndex), 0, maxFlowSlotIndex);
-  const selectedFlowSlotLabel = flowSlotLabels[clampedNetworkFlowSlotIndex] ?? "-";
-
-  return {
-    maxFlowSlotIndex,
-    networkFlowSlotIndex: clampedNetworkFlowSlotIndex,
-    setNetworkFlowSlotIndex,
-    selectedFlowSlotLabel,
-  };
+  return { playing, setPlaying };
 }

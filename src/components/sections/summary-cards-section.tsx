@@ -1,164 +1,76 @@
-import { memo } from "react";
+import type { ReactNode } from "react";
+import { ScopeBadge, ReserveRate } from "@/components/ui/dashboard-ui";
+import { formatMw } from "@/lib/chart-options/shared";
 import {
-  SummaryCard,
-  CompactStatCard,
-  DataChip,
-  SegmentedBar,
-  MiniBarList,
-} from "@/components/ui/dashboard-ui";
-import {
-  numberFmt,
-  decimalFmt,
-  manKwFmt,
-  normalizeSourceName,
-  formatCompactEnergy,
-  formatEnergyGwh,
-} from "@/lib/formatters";
-import { buildUnitLabel, type DashboardHighlights } from "@/lib/dashboard-computations";
+  ALL_AREAS,
+  buildAreaSnapshot,
+  buildReserveBlocks,
+  describeFlow,
+  type DashboardModel,
+} from "@/lib/dashboard-computations";
 
-type SummaryCardsTopProps = {
-  dashboardHighlights: DashboardHighlights;
-  areaTotalsLength: number;
-};
-
-function SummaryCardsTopImpl({ dashboardHighlights, areaTotalsLength }: SummaryCardsTopProps) {
+function Kpi({ label, value, detail, slot }: { label: string; value: ReactNode; detail: ReactNode; slot: number }) {
   return (
-    <section className="stagger-children grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
-      <SummaryCard
-        title="全国発電量"
-        value={formatEnergyGwh(dashboardHighlights.totalGenerationKwh)}
-        detail={`${areaTotalsLength} エリア合計`}
-        accentColor="#0b525b"
-      >
-        <SegmentedBar segments={dashboardHighlights.areaShareSegments} />
-        <div className="mt-3 flex flex-wrap gap-2">
-          {dashboardHighlights.areaShareSegments.slice(0, 4).map((segment) => (
-            <DataChip
-              key={segment.label}
-              label={segment.label}
-              value={`${decimalFmt.format(segment.percent)}%`}
-              color={segment.color}
-            />
-          ))}
-        </div>
-      </SummaryCard>
-      <SummaryCard
-        title="主力電源"
-        value={dashboardHighlights.topSource ? normalizeSourceName(dashboardHighlights.topSource.source) : "-"}
-        detail={
-          dashboardHighlights.topSource
-            ? `${dashboardHighlights.topSourceShare.toFixed(1)}% / ${formatCompactEnergy(
-                dashboardHighlights.topSource.totalKwh,
-              )}`
-            : "データなし"
-        }
-        accentColor="#197278"
-      >
-        <SegmentedBar segments={dashboardHighlights.sourceShareSegments} />
-        <MiniBarList items={dashboardHighlights.sourceShareSegments.slice(0, 4).map((segment) => ({
-          label: segment.label,
-          valueLabel: `${decimalFmt.format(segment.percent)}%`,
-          percent: segment.percent,
-          color: segment.color,
-          note: formatCompactEnergy(segment.value),
-        }))} />
-      </SummaryCard>
-      <SummaryCard
-        title="発電トップ"
-        value={dashboardHighlights.largestUnit ? buildUnitLabel(dashboardHighlights.largestUnit.plantName, dashboardHighlights.largestUnit.unitName) : "-"}
-        detail={
-          dashboardHighlights.largestUnit
-            ? `${dashboardHighlights.largestUnit.area} / ${numberFmt.format(
-                dashboardHighlights.largestUnit.dailyKwh,
-              )} kWh（最大 ${manKwFmt.format(dashboardHighlights.largestUnit.maxOutputManKw)} 万kW）`
-            : "データなし"
-        }
-        accentColor="#1d3557"
-      >
-        <div className="space-y-3">
-          <div>
-            <p className="text-[11px] font-medium tracking-[0.14em] text-slate-500 dark:text-slate-400">最大ユニット</p>
-            <MiniBarList items={dashboardHighlights.unitLeaderItems} compact />
-          </div>
-          <div>
-            <p className="text-[11px] font-medium tracking-[0.14em] text-slate-500 dark:text-slate-400">最大発電所</p>
-            <MiniBarList items={dashboardHighlights.plantLeaderItems} compact />
-          </div>
-        </div>
-      </SummaryCard>
-    </section>
+    <div className="min-w-0 bg-surface p-4 md:p-5">
+      <div className="flex flex-wrap items-center justify-between gap-1">
+        <h2 className="text-[13px] text-ink-2">{label}</h2>
+        <span className="hidden xl:block"><ScopeBadge slot={slot} /></span>
+      </div>
+      <p className="mt-1 text-xl font-bold leading-tight md:text-[26px]">{value}</p>
+      <p className="mt-1.5 text-xs text-ink-2 md:text-[13px]">{detail}</p>
+    </div>
   );
 }
 
-type SummaryCardsBottomProps = {
-  dashboardHighlights: DashboardHighlights;
-  selectedFlowDateTimeLabel: string;
-};
+export function SummaryCards({ model, area, slot }: { model: DashboardModel; area: string; slot: number }) {
+  const snapshot = buildAreaSnapshot(model, area, slot);
+  const isAll = area === ALL_AREAS;
+  const lowestBlock = buildReserveBlocks(model, slot)[0];
+  const busiest = model.interties.lines
+    .flatMap((line) => {
+      const value = line.values[slot];
+      return value == null ? [] : [{ line, flow: describeFlow(line, value) }];
+    })
+    .sort((a, b) => b.flow.absMw - a.flow.absMw)[0];
+  const net = snapshot.netImport;
 
-function SummaryCardsBottomImpl({ dashboardHighlights, selectedFlowDateTimeLabel }: SummaryCardsBottomProps) {
   return (
-    <section className="stagger-children grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
-      <SummaryCard
-        title="予備率監視"
-        value={
-          dashboardHighlights.lowestReserveArea
-            ? `${dashboardHighlights.lowestReserveArea.area} ${decimalFmt.format(
-                dashboardHighlights.lowestReserveArea.reserveRate,
-              )}%`
-            : "-"
-        }
-        detail={
-          dashboardHighlights.lowestReserveArea
-            ? `表示時刻 ${selectedFlowDateTimeLabel}`
-            : "予備率データなし"
-        }
-        accentColor="#0f766e"
-      >
-        <MiniBarList items={dashboardHighlights.reserveWatchItems} />
-      </SummaryCard>
-      <SummaryCard
-        title="需要ピーク"
-        value={dashboardHighlights.peakDemandArea ? dashboardHighlights.peakDemandArea.area : "-"}
-        detail={
-          dashboardHighlights.peakDemandArea
-            ? `${decimalFmt.format(dashboardHighlights.peakDemandArea.demandMw)} MW / ${selectedFlowDateTimeLabel}`
-            : "需要データなし"
-        }
-        accentColor="#f77f00"
-      >
-        <MiniBarList items={dashboardHighlights.demandLeaderItems} />
-      </SummaryCard>
-      <SummaryCard
-        title="連系潮流監視"
-        value={
-          dashboardHighlights.hottestIntertie
-            ? `${dashboardHighlights.hottestIntertie.sourceArea} ⇄ ${dashboardHighlights.hottestIntertie.targetArea}`
-            : "-"
-        }
-        detail={
-          dashboardHighlights.hottestIntertie
-            ? `${decimalFmt.format(dashboardHighlights.hottestIntertie.magnitudeMw)} MW / ${selectedFlowDateTimeLabel}`
-            : "連系線データなし"
-        }
-        accentColor="#bc4749"
-      >
-        <MiniBarList items={dashboardHighlights.intertieWatchItems} />
-        <div className="mt-3 grid grid-cols-2 gap-2">
-          <CompactStatCard
-            label="受電超過"
-            value={dashboardHighlights.strongestImportValue}
-            detail={dashboardHighlights.strongestImportDetail}
-          />
-          <CompactStatCard
-            label="送電超過"
-            value={dashboardHighlights.strongestExportValue}
-            detail={dashboardHighlights.strongestExportDetail}
-          />
-        </div>
-      </SummaryCard>
-    </section>
+    <div data-testid="summary" className="grid grid-cols-2 gap-px overflow-hidden rounded-xl border border-line bg-line xl:grid-cols-4">
+      <Kpi
+        slot={slot}
+        label={isAll ? "全国の需要" : `${area}の需要`}
+        value={formatMw(snapshot.demandMw)}
+        detail={isAll ? "10エリアの合計" : `供給力 ${formatMw(snapshot.supplyMw)}`}
+      />
+      <Kpi
+        slot={slot}
+        label={isAll ? "最も低い広域予備率" : "広域予備率"}
+        value={<ReserveRate rate={isAll ? (lowestBlock?.rate ?? null) : snapshot.blockReserveRate} />}
+        detail={isAll ? (lowestBlock?.areas.join("・") ?? "データなし") : `エリア単独では ${snapshot.areaReserveRate?.toFixed(1) ?? "—"}%`}
+      />
+      <Kpi
+        slot={slot}
+        label="公開対象ユニットの出力"
+        value={formatMw(snapshot.generationMw)}
+        detail={snapshot.generationToDemand === null
+          ? "未公表の時間帯です"
+          : `需要の${Math.round(snapshot.generationToDemand)}%に相当。太陽光・風力や小規模電源は含まない`}
+      />
+      {isAll ? (
+        <Kpi
+          slot={slot}
+          label="潮流が最も大きい連系線"
+          value={busiest ? `${busiest.flow.from} → ${busiest.flow.to}` : "—"}
+          detail={busiest ? `${busiest.line.shortName} ${formatMw(busiest.flow.absMw)}` : "連系線データなし"}
+        />
+      ) : (
+        <Kpi
+          slot={slot}
+          label="連系線の差引"
+          value={net.valueMw === null ? "算出不可" : formatMw(Math.abs(net.valueMw))}
+          detail={net.valueMw === null ? net.reason : net.valueMw >= 0 ? "他エリアから受電超過" : "他エリアへ送電超過"}
+        />
+      )}
+    </div>
   );
 }
-
-export const SummaryCardsTop = memo(SummaryCardsTopImpl);
-export const SummaryCardsBottom = memo(SummaryCardsBottomImpl);

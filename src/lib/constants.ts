@@ -1,42 +1,18 @@
 /**
- * 電源種別ごとの色マップ — 直感的かつ区別しやすい配色
+ * 電源種別の積み上げ順と配色。
  *
- * 火力（ガス）  : 青        — LNG/ガスタービンの「青い炎」
- * 火力（石炭）  : 茶/褐色   — 石炭のイメージ
- * 火力（石油）  : 赤橙      — 石油の炎
- * 原子力        : 紫        — 放射線マーク等でよく使われる色
- * 水力          : 水色      — 水のイメージ
- * 太陽光        : 黄色/琥珀 — 太陽
- * 風力          : ティール   — 風/空
- * バイオマス    : 緑        — 植物由来
- * その他        : グレー
- * 不明（空文字）: スレートグレー
+ * 色は「隣り合う系列が色覚特性によらず見分けられること」を検証した並びなので、
+ * 並び順を変える場合は配色も再検証すること。データに無い種別（太陽光など）は
+ * 末尾のグレーにまとめず、公開された場合に備えて名前付きで定義しておく。
  */
-export const SOURCE_COLOR_MAP: Record<string, string> = {
-  "火力（ガス）": "#2563eb",   // blue-600
-  "火力（石炭）": "#92400e",   // amber-800 (brown)
-  "火力（石油）": "#dc2626",   // red-600
-  "原子力":       "#7c3aed",   // violet-600
-  "水力":         "#0891b2",   // cyan-600
-  "太陽光":       "#d97706",   // amber-600
-  "風力":         "#0d9488",   // teal-600
-  "バイオマス":   "#16a34a",   // green-600
-  "その他":       "#6b7280",   // gray-500
-  "":             "#475569",   // slate-600
-};
-
-/** Fallback palette for unknown source types */
-export const SOURCE_COLORS = [
-  "#2563eb",
-  "#92400e",
-  "#7c3aed",
-  "#0891b2",
-  "#d97706",
-  "#dc2626",
-  "#0d9488",
-  "#16a34a",
-  "#6b7280",
-  "#475569",
+export const SOURCE_STYLES: Array<{ source: string; light: string; dark: string }> = [
+  { source: "原子力", light: "#6a4ce2", dark: "#9887ef" },
+  { source: "火力（石炭）", light: "#f47230", dark: "#e76624" },
+  { source: "火力（ガス）", light: "#00b894", dark: "#00a888" },
+  { source: "火力（石油）", light: "#ec4647", dark: "#eb6263" },
+  { source: "水力", light: "#257de0", dark: "#338ced" },
+  { source: "その他", light: "#f2a600", dark: "#d28e05" },
+  { source: "", light: "#9aa1ab", dark: "#7c838e" },
 ];
 
 // 電力会社コーポレートカラー / エリア近傍JR各社カラーを参考に設定
@@ -86,8 +62,9 @@ export const AREA_LAYOUT_BOUND_FALLBACKS: Record<string, { xMin: number; xMax: n
 export const AREA_DISPLAY_ORDER = ["北海道", "東北", "東京", "中部", "北陸", "関西", "中国", "四国", "九州", "沖縄"];
 
 export const MAP_VIEWBOX = {
-  width: 920,
-  height: 560,
+  // 日本の緯度経度範囲を、北緯36度付近の縦横比に近づけた寸法
+  width: 780,
+  height: 800,
   padding: 30,
 };
 
@@ -185,30 +162,38 @@ export const ZONE_B_BLOCKS: DashboardBlockDef[] = [
 ];
 
 /**
- * 地域間連系線の運用容量（MW）
+ * 地域間連系線の定義。値が正のとき sourceArea → targetArea の向き。
  *
- * 出典: OCCTO「2025〜2034年度の連系線の運用容量（年間・長期）」(2025年3月公表)
+ * referenceCapacityMw は OCCTO「2025〜2034年度の連系線の運用容量（年間・長期）」の代表値。
  * https://www.occto.or.jp/news/renkeisenriyou_oshirase_2024_250301_renkeisen_unyouyouryou.html
- *
- * 運用容量は年度・季節・作業停止計画により変動するため、ここでは
- * 2025年度の代表的な値（年間ベース）を設定しています。
- * 実際の日別運用容量は系統情報サービスで確認できます。
+ * 実際の運用容量は日・時間帯・方向で変わるため、比率は「混雑」の判定には使えない。
  */
-export const INTERTIE_RATED_CAPACITY_MW: Record<string, { capacityMw: number; label: string }> = {
-  "北海道・本州間電力連系設備": { capacityMw: 900,   label: "北海道↔東北" },
-  "相馬双葉幹線":             { capacityMw: 5730,  label: "東北↔東京" },
-  "周波数変換設備":           { capacityMw: 2100,  label: "東京↔中部 (FC)" },
-  "三重東近江線":             { capacityMw: 2780,  label: "中部↔関西" },
-  "北陸フェンス":             { capacityMw: 1200,  label: "中部↔北陸" },
-  "越前嶺南線":               { capacityMw: 1930,  label: "北陸↔関西" },
-  "南福光連系所・南福光変電所の連系設備": { capacityMw: 300, label: "北陸↔関西 (DC)" },
-  "西播東岡山線・山崎智頭線":  { capacityMw: 4710,  label: "関西↔中国" },
-  "本四連系線":               { capacityMw: 1200,  label: "中国↔四国" },
-  "関門連系線":               { capacityMw: 2780,  label: "中国↔九州" },
-  "阿南紀北直流幹線":         { capacityMw: 1400,  label: "四国↔関西 (DC)" },
-  "関西フェンス":             { capacityMw: 2600,  label: "関西エリア内" },
-  "中部フェンス":             { capacityMw: 1800,  label: "中部エリア内" },
+export type IntertieDefinition = {
+  name: string;
+  shortName: string;
+  sourceArea: string;
+  targetArea: string;
+  referenceCapacityMw: number;
 };
+
+export const INTERTIE_DEFINITIONS: IntertieDefinition[] = [
+  { name: "北海道・本州間電力連系設備", shortName: "北本連系", sourceArea: "北海道", targetArea: "東北", referenceCapacityMw: 900 },
+  { name: "相馬双葉幹線", shortName: "相馬双葉幹線", sourceArea: "東北", targetArea: "東京", referenceCapacityMw: 5730 },
+  { name: "周波数変換設備", shortName: "周波数変換設備", sourceArea: "東京", targetArea: "中部", referenceCapacityMw: 2100 },
+  { name: "三重東近江線", shortName: "三重東近江線", sourceArea: "中部", targetArea: "関西", referenceCapacityMw: 2780 },
+  { name: "越前嶺南線", shortName: "越前嶺南線", sourceArea: "北陸", targetArea: "関西", referenceCapacityMw: 1930 },
+  { name: "南福光連系所・南福光変電所の連系設備", shortName: "南福光連系設備", sourceArea: "北陸", targetArea: "関西", referenceCapacityMw: 300 },
+  { name: "西播東岡山線・山崎智頭線", shortName: "西播東岡山線・山崎智頭線", sourceArea: "関西", targetArea: "中国", referenceCapacityMw: 4710 },
+  { name: "阿南紀北直流幹線", shortName: "阿南紀北直流幹線", sourceArea: "関西", targetArea: "四国", referenceCapacityMw: 1400 },
+  { name: "本四連系線", shortName: "本四連系線", sourceArea: "中国", targetArea: "四国", referenceCapacityMw: 1200 },
+  { name: "関門連系線", shortName: "関門連系線", sourceArea: "中国", targetArea: "九州", referenceCapacityMw: 2780 },
+];
+
+/**
+ * 「フェンス」は複数の送電線をまとめた断面の合計値で、特定の2エリア間の線ではない。
+ * 公開データだけでは向きと相手エリアを確定できないため、エリア間の線や収支には使わない。
+ */
+export const INTERTIE_FENCE_NAMES = ["北陸フェンス", "中部フェンス", "関西フェンス"];
 
 export const JAPAN_GEO_BOUNDS = {
   latMin: 24.0,

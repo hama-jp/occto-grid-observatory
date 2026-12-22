@@ -1,3 +1,4 @@
+import { MAP_VIEWBOX } from "./constants";
 import { describe, expect, test } from "vitest";
 import {
   parseDirection,
@@ -232,8 +233,8 @@ describe("clampPointToMapBounds", () => {
   });
   test("clamps point exceeding max bounds", () => {
     const result = clampPointToMapBounds({ x: 2000, y: 2000 });
-    expect(result.x).toBe(890);
-    expect(result.y).toBe(530);
+    expect(result.x).toBe(MAP_VIEWBOX.width - MAP_VIEWBOX.padding);
+    expect(result.y).toBe(MAP_VIEWBOX.height - MAP_VIEWBOX.padding);
   });
   test("preserves point within bounds", () => {
     const result = clampPointToMapBounds({ x: 400, y: 300 });

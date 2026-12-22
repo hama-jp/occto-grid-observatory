@@ -1,114 +1,88 @@
-import { memo } from "react";
-import type { CongestionSummary } from "@/lib/chart-options/congestion";
-import { CompactStatCard, Panel } from "@/components/ui/dashboard-ui";
-import { numberFmt, decimalFmt } from "@/lib/formatters";
+"use client";
 
-import { ResponsiveECharts as ReactECharts } from "@/components/ui/responsive-echarts";
+import { EmptyState, Panel, TimeChart, slotTable } from "@/components/ui/dashboard-ui";
+import { buildFenceOption, buildIntertieOption } from "@/lib/chart-options/congestion";
+import { formatMw } from "@/lib/chart-options/shared";
+import { ALL_AREAS, describeFlow, type DashboardModel, type IntertieLine } from "@/lib/dashboard-computations";
 
-type CongestionSectionProps = {
-  congestionData: CongestionSummary;
-  congestionTrendOption: Record<string, unknown> | null;
-  congestionHeatmapOption: Record<string, unknown> | null;
-};
-
-function CongestionSectionImpl({
-  congestionData,
-  congestionTrendOption,
-  congestionHeatmapOption,
-}: CongestionSectionProps) {
+function IntertieCard({ line, slot, isDark, onSelectSlot }: { line: IntertieLine; slot: number; isDark: boolean; onSelectSlot: (slot: number) => void }) {
+  const value = line.values[slot];
+  const flow = value == null ? null : describeFlow(line, value);
+  const ratio = flow ? (flow.absMw / line.referenceCapacityMw) * 100 : null;
   return (
-    <section className="grid grid-cols-1 gap-4">
-      {/* Summary cards */}
-      <div className="stagger-children grid grid-cols-2 gap-3 md:grid-cols-4 2xl:gap-4">
-        <CompactStatCard
-          label="最混雑線"
-          value={congestionData.overallPeakLine.label || `${congestionData.overallPeakLine.sourceArea}→${congestionData.overallPeakLine.targetArea}`}
-          detail={`ピーク ${congestionData.overallPeakLine.peakUtilization}%`}
-        />
-        <CompactStatCard
-          label="ピーク利用率"
-          value={`${congestionData.overallPeakLine.peakUtilization}%`}
-          detail={`${decimalFmt.format(congestionData.overallPeakLine.peakAbsMw)} / ${numberFmt.format(congestionData.overallPeakLine.capacityMw)} MW`}
-        />
-        <CompactStatCard
-          label="全線平均利用率"
-          value={`${congestionData.overallAvgUtilization}%`}
-          detail={`${congestionData.lines.length} 連系線`}
-        />
-        <CompactStatCard
-          label="高混雑線(≥70%)"
-          value={`${congestionData.highCongestionCount} 線`}
-          detail={congestionData.highCongestionCount > 0 ? "要注意" : "正常"}
-        />
-      </div>
-
-      {/* Utilization bar snapshot */}
-      <Panel title="連系線 利用率スナップショット" testId="congestion-bars-panel">
-        <p className="mb-3 text-xs text-slate-500 dark:text-slate-400">
-          運用容量に対する潮流実績の比率（日中ピーク基準）。70%以上は混雑注意、85%以上は高混雑です。
-        </p>
-        <div className="flex flex-col gap-2.5">
-          {congestionData.lines.map((line) => {
-            const pct = line.peakUtilization;
-            const barColor =
-              pct >= 85 ? "bg-red-500" :
-              pct >= 70 ? "bg-orange-500" :
-              pct >= 50 ? "bg-amber-400" :
-              "bg-emerald-500";
-            const textColor =
-              pct >= 85 ? "text-red-700 dark:text-red-400" :
-              pct >= 70 ? "text-orange-700 dark:text-orange-400" :
-              "text-slate-700 dark:text-slate-300";
-            return (
-              <div key={line.intertieName} className="group">
-                <div className="mb-0.5 flex items-baseline justify-between gap-2">
-                  <span className="truncate text-xs font-medium text-slate-700 dark:text-slate-300">
-                    {line.label || `${line.sourceArea}→${line.targetArea}`}
-                  </span>
-                  <span className={`shrink-0 text-xs font-semibold tabular-nums ${textColor}`}>
-                    {pct}%
-                    <span className="ml-1 font-normal text-slate-400 dark:text-slate-500">
-                      ({decimalFmt.format(line.peakAbsMw)}/{numberFmt.format(line.capacityMw)} MW)
-                    </span>
-                  </span>
-                </div>
-                <div className="relative h-3 w-full overflow-hidden rounded-full bg-slate-200/80 dark:bg-slate-700/80">
-                  {/* Warning thresholds */}
-                  <div className="absolute inset-y-0 left-[70%] w-px bg-orange-300/60 dark:bg-orange-600/40" />
-                  <div className="absolute inset-y-0 left-[85%] w-px bg-red-300/60 dark:bg-red-600/40" />
-                  {/* Utilization bar */}
-                  <div
-                    className={`h-full rounded-full transition-all duration-500 ${barColor}`}
-                    style={{ width: `${Math.min(pct, 100)}%` }}
-                  />
-                </div>
-              </div>
-            );
-          })}
-        </div>
-      </Panel>
-
-      {/* Time series chart */}
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-        {congestionTrendOption ? (
-          <Panel title="利用率トレンド（時系列）" testId="congestion-trend-panel">
-            <p className="mb-1 text-xs text-slate-500 dark:text-slate-400">主要連系線の利用率（%）の時間推移。70%ラインは混雑注意の目安です。</p>
-            <div data-testid="congestion-trend-chart" role="img" aria-label="連系線利用率トレンドチャート">
-              <ReactECharts option={congestionTrendOption} style={{ height: 340 }} />
-            </div>
-          </Panel>
-        ) : null}
-        {congestionHeatmapOption ? (
-          <Panel title="混雑度ヒートマップ" testId="congestion-heatmap-panel">
-            <p className="mb-1 text-xs text-slate-500 dark:text-slate-400">全連系線 × 時間帯の利用率。赤いほど混雑しています。</p>
-            <div data-testid="congestion-heatmap-chart" role="img" aria-label="連系線混雑度ヒートマップ">
-              <ReactECharts option={congestionHeatmapOption} style={{ height: 340 }} />
-            </div>
-          </Panel>
-        ) : null}
-      </div>
-    </section>
+    <article className="min-w-0">
+      <h3 className="text-sm font-bold">{line.shortName}</h3>
+      <p className="text-lg font-bold leading-snug">
+        {flow ? <>{flow.from} → {flow.to} <span className="tabular-nums">{formatMw(flow.absMw)}</span></> : "未公表"}
+      </p>
+      <p className="mb-1 text-xs tabular-nums text-ink-2">
+        {ratio === null ? "" : `年間代表容量 ${formatMw(line.referenceCapacityMw)} の ${Math.round(ratio)}%（参考）`}
+      </p>
+      <p className="text-[11px] text-ink-2">↑ {line.sourceArea} → {line.targetArea}</p>
+      <TimeChart label={`${line.shortName}の潮流推移`} height={140} option={buildIntertieOption(line, slot, isDark)} onSelectSlot={onSelectSlot} />
+      <p className="text-[11px] text-ink-2">↓ {line.targetArea} → {line.sourceArea}</p>
+    </article>
   );
 }
 
-export const CongestionSection = memo(CongestionSectionImpl);
+export function IntertieSection({ model, area, slot, isDark, onSelectSlot }: {
+  model: DashboardModel;
+  area: string;
+  slot: number;
+  isDark: boolean;
+  onSelectSlot: (slot: number) => void;
+}) {
+  const inScope = (line: IntertieLine) => area === ALL_AREAS || line.sourceArea === area || line.targetArea === area;
+  const scoped = model.interties.lines.filter(inScope);
+  const measured = scoped.filter((line) => line.status === "ok");
+  const allZero = scoped.filter((line) => line.status === "allZero");
+  const missing = scoped.filter((line) => line.status === "missing");
+
+  return (
+    <>
+      <Panel
+        title={`連系線の潮流（${area === ALL_AREAS ? "全国" : `${area}に接続する線`}）`}
+        slot={slot}
+        testId="intertie-panel"
+        note="グラフの縦軸は年間代表容量に合わせています。実際の運用容量は日・時間帯・方向で変わるため、割合から混雑の有無は判断できません。"
+        table={() => slotTable(measured.map((line) => ({ name: `${line.shortName}（正: ${line.sourceArea}→${line.targetArea}）`, values: line.values })), formatMw)}
+      >
+        {measured.length === 0 ? (
+          <EmptyState>{scoped.length === 0 ? `${area}には、エリア間の連系線がありません。` : "表示できる連系線データがありません。"}</EmptyState>
+        ) : (
+          <div className="grid gap-x-8 gap-y-7 sm:grid-cols-2 xl:grid-cols-3">
+            {measured.map((line) => <IntertieCard key={line.name} line={line} slot={slot} isDark={isDark} onSelectSlot={onSelectSlot} />)}
+          </div>
+        )}
+        {missing.length > 0 ? (
+          <p className="mt-5 border-t border-line pt-3 text-sm"><b>取得できなかった線:</b> {missing.map((line) => line.shortName).join("、")}</p>
+        ) : null}
+        {allZero.length > 0 ? (
+          <p className="mt-5 border-t border-line pt-3 text-sm">
+            <b>公表値が終日0の線:</b> {allZero.map((line) => `${line.shortName}（${line.sourceArea}・${line.targetArea}間）`).join("、")}
+            <span className="block text-[13px] text-ink-2">停止中なのか、この区分では計測していないのかを公開データから区別できないため、「0 MWの潮流」としては扱いません。</span>
+          </p>
+        ) : null}
+      </Panel>
+      {model.interties.fences.length > 0 && (area === ALL_AREAS || ["中部", "北陸", "関西"].includes(area)) ? (
+        <Panel
+          title="中部・北陸・関西のフェンス潮流"
+          slot={slot}
+          testId="fence-panel"
+          note="フェンスは、複数の送電線をまとめた断面の合計です。公開データだけでは正負の向きと相手エリアを確定できないため、公表値をそのまま示し、エリアの差引や容量比には使っていません。"
+          table={() => slotTable(model.interties.fences, formatMw)}
+        >
+          <div className="grid gap-x-8 gap-y-6 sm:grid-cols-3">
+            {model.interties.fences.map((fence) => (
+              <article key={fence.name} className="min-w-0">
+                <h3 className="text-sm font-bold">{fence.name}</h3>
+                <p className="text-lg font-bold tabular-nums">{formatMw(fence.values[slot])}</p>
+                <TimeChart label={`${fence.name}の公表値の推移`} height={130} option={buildFenceOption(fence, slot, isDark)} onSelectSlot={onSelectSlot} />
+              </article>
+            ))}
+          </div>
+        </Panel>
+      ) : null}
+    </>
+  );
+}
