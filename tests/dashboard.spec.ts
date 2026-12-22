@@ -227,7 +227,7 @@ test("missing interties are not shown as zero flow", async ({ page }) => {
   await expect(page.getByTestId("area-table").getByRole("row", { name: /^九州/ })).toContainText("連系線データ欠測");
 });
 
-test("interties published as zero all day are listed separately", async ({ page }) => {
+test("interties without published values are listed separately", async ({ page }) => {
   await page.route("**/data/normalized/dashboard-20260325.json", (route) => route.fulfill({
     contentType: "application/json; charset=utf-8",
     body: buildMockDashboardDatePayload("2026/03/25", (fixture) => {
@@ -239,7 +239,7 @@ test("interties published as zero all day are listed separately", async ({ page 
   }));
   await waitForDashboardReady(page, "?date=2026-03-25&view=intertie");
   const panel = page.getByTestId("intertie-panel");
-  await expect(panel.getByText(/公表値が終日0の線/)).toBeVisible();
+  await expect(panel.getByText(/公表値がない線/)).toBeVisible();
   await expect(panel.getByRole("heading", { level: 3, name: "越前嶺南線" })).toHaveCount(0);
 });
 

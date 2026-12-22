@@ -114,7 +114,7 @@ export type IntertieStatus =
   | "ok"
   /** その日のデータが取得できていない */
   | "missing"
-  /** 公表値が終日 0。停止なのか計測対象外なのかは公開データから区別できない */
+  /** 公表値がない。OCCTO の CSV では終日空欄で、正規化時に 0 になっている */
   | "allZero";
 
 export type IntertieLine = IntertieDefinition & {
@@ -172,7 +172,7 @@ export function computeNetImport(lines: IntertieLine[], area: string, slot: numb
   const related = lines.filter((line) => line.sourceArea === area || line.targetArea === area);
   if (related.length === 0) return { valueMw: null, reason: "連系線なし" };
   if (related.some((line) => line.status === "missing")) return { valueMw: null, reason: "連系線データ欠測" };
-  if (related.some((line) => line.status === "allZero")) return { valueMw: null, reason: "一部の線が公表値0" };
+  if (related.some((line) => line.status === "allZero")) return { valueMw: null, reason: "一部の線が公表値なし" };
   let total = 0;
   for (const line of related) {
     const value = line.values[slot];
