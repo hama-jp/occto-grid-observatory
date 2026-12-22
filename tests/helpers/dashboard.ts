@@ -68,31 +68,41 @@ export async function expectLocatorToContainChartSignal(locator: Locator, minimu
   expect(signalPixels / totalPixels).toBeGreaterThan(minimumSignalRatio);
 }
 
-export async function expectLocatorToContainMotion(locator: Locator, minimumMotionRatio: number, frameDelayMs = 900): Promise<void> {
-  await locator.page().waitForTimeout(1600);
-  const firstFrame = PNG.sync.read(await locator.screenshot({ animations: "allow" }));
-  await locator.page().waitForTimeout(frameDelayMs);
-  const secondFrame = PNG.sync.read(await locator.screenshot({ animations: "allow" }));
+function changedPixelRatio(first: PNG, second: PNG): number {
+  expect(first.width).toBe(second.width);
+  expect(first.height).toBe(second.height);
 
-  expect(firstFrame.width).toBe(secondFrame.width);
-  expect(firstFrame.height).toBe(secondFrame.height);
-
-  const totalPixels = firstFrame.width * firstFrame.height;
-  let movingPixels = 0;
-
-  for (let offset = 0; offset < firstFrame.data.length; offset += 4) {
-    const redDiff = Math.abs(firstFrame.data[offset] - secondFrame.data[offset]);
-    const greenDiff = Math.abs(firstFrame.data[offset + 1] - secondFrame.data[offset + 1]);
-    const blueDiff = Math.abs(firstFrame.data[offset + 2] - secondFrame.data[offset + 2]);
-    const alphaMax = Math.max(firstFrame.data[offset + 3], secondFrame.data[offset + 3]);
-    const colorDiff = redDiff + greenDiff + blueDiff;
-
-    if (alphaMax > 0 && colorDiff > 42) {
-      movingPixels += 1;
+  let changed = 0;
+  for (let offset = 0; offset < first.data.length; offset += 4) {
+    const colorDiff =
+      Math.abs(first.data[offset] - second.data[offset]) +
+      Math.abs(first.data[offset + 1] - second.data[offset + 1]) +
+      Math.abs(first.data[offset + 2] - second.data[offset + 2]);
+    if (Math.max(first.data[offset + 3], second.data[offset + 3]) > 0 && colorDiff > 42) {
+      changed += 1;
     }
   }
+  return changed / (first.width * first.height);
+}
 
-  expect(movingPixels / totalPixels).toBeGreaterThan(minimumMotionRatio);
+/**
+ * 破線は一定周期で同じ見た目に戻る。撮影間隔が周期と重なると差が出ないため、
+ * 間隔を変えた複数のフレームを最初のフレームと比べ、最も大きい差で判定する。
+ */
+export async function expectLocatorToContainMotion(locator: Locator, minimumMotionRatio: number): Promise<void> {
+  const page = locator.page();
+  const capture = async () => PNG.sync.read(await locator.screenshot({ animations: "allow" }));
+
+  await page.waitForTimeout(1600);
+  const firstFrame = await capture();
+  let largestRatio = 0;
+  for (const delayMs of [100, 350, 200, 500, 300]) {
+    await page.waitForTimeout(delayMs);
+    largestRatio = Math.max(largestRatio, changedPixelRatio(firstFrame, await capture()));
+    if (largestRatio > minimumMotionRatio) break;
+  }
+
+  expect(largestRatio).toBeGreaterThan(minimumMotionRatio);
 }
 
 export function buildMockDashboardDatePayload(
