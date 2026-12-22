@@ -208,6 +208,43 @@ test("network overlay tracks graph roam transforms", async ({ page }) => {
   expect(await overlayRoam.getAttribute("transform")).toBe(roamed);
 });
 
+test("grid map marks stay aligned with the coastline while playing and zooming", async ({ page }) => {
+  await waitForDashboardReady(page);
+  await openView(page, "送電網");
+  const chart = page.getByTestId("network-flow-chart");
+  await waitForChartSurface(chart);
+  await chart.scrollIntoViewIfNeeded();
+  const box = (await chart.boundingBox())!;
+  await page.getByRole("button", { name: /再生/ }).first().click();
+  await page.mouse.move(box.x + box.width * 0.4, box.y + box.height * 0.6);
+
+  // 点（ECharts）と海岸線・潮流の線（SVG）の変換を、描画の途中も含めて比べる
+  const maxGap = () => chart.evaluate((host) => {
+    type Transform = { x: number; y: number; scaleX: number };
+    type Series = { subType: string };
+    type Chart = { getModel: () => { getSeries: () => Series[] }; getViewOfSeriesModel: (series: Series) => { _mainGroup: Transform } };
+    type Fiber = { return: Fiber | null; stateNode: { echarts?: { getInstanceByDom: (node: Element) => Chart } } | null };
+    const element = host.querySelector("[_echarts_instance_]")!;
+    const key = Object.keys(element).find((name) => name.startsWith("__reactFiber"))!;
+    let fiber: Fiber | null = (element as unknown as Record<string, Fiber>)[key];
+    while (fiber && !fiber.stateNode?.echarts) fiber = fiber.return;
+    const instance = fiber!.stateNode!.echarts!.getInstanceByDom(element);
+    const graph = instance.getModel().getSeries().find((series) => series.subType === "graph")!;
+    const group = instance.getViewOfSeriesModel(graph)._mainGroup;
+    const matrix = (host.querySelector('[data-testid="network-flow-overlay-roam"]') as SVGGElement).getScreenCTM()!;
+    const rect = host.getBoundingClientRect();
+    return Math.hypot(
+      group.x + group.scaleX * 300 - (matrix.a * 300 + matrix.e - rect.x),
+      group.y + group.scaleX * 500 - (matrix.d * 500 + matrix.f - rect.y),
+    );
+  });
+  for (let step = 0; step < 12; step += 1) {
+    await page.mouse.wheel(0, -60);
+    await page.waitForTimeout(120);
+    expect(await maxGap()).toBeLessThan(1);
+  }
+});
+
 test("chart panels keep visible signal", async ({ page }) => {
   await waitForDashboardReady(page);
   await expectLocatorToContainChartSignal(page.getByTestId("generation-trend-chart"), 0.1);

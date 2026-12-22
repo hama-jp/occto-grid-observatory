@@ -215,7 +215,8 @@ export function buildFlowNetworkOption(
 
   // 5. Assemble chart option
   const option = {
-    animationDurationUpdate: 360,
+    // 点だけが遅れて動くと、重ねて描く海岸線・潮流の線とずれるため、動きを付けない
+    animation: false,
     tooltip: {
       trigger: "item",
       confine: true,
@@ -327,6 +328,7 @@ export function buildFlowNetworkOption(
         type: "graph",
         layout: "none",
         roam: true,
+        scaleLimit: { min: 0.8, max: 40 },
         // 拡大しても点の大きさを変えず、密集した地域を見分けられるようにする
         nodeScaleRatio: 0,
         draggable: false,

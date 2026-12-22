@@ -302,7 +302,9 @@ describe("buildCurvedLineCoords", () => {
   });
   test("positive curveness offsets the midpoint", () => {
     const coords = buildCurvedLineCoords({ x: 0, y: 0 }, { x: 100, y: 0 }, 0.5);
-    expect(coords[1][1]).not.toBe(0); // midpoint y should be offset
+    // ECharts: [mid.x - (y1 - y2) * c, mid.y - (x2 - x1) * c]
+    expect(coords[1]).toEqual([50, -50]);
+    expect(buildCurvedLineCoords({ x: 10, y: 20 }, { x: 40, y: 100 }, 0.1)[1]).toEqual([33, 57]);
   });
 });
 

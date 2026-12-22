@@ -99,7 +99,7 @@ export function GridMap({ model, slot, isDark }: { model: DashboardModel; slot: 
               style={{ height: "100%" }}
               onChartReady={(chart) => { fitNetworkChartToMainland(chart); register(chart); }}
               onEvents={{
-                finished: (_event: unknown, chart: unknown) => register(chart),
+                rendered: (_event: unknown, chart: unknown) => register(chart),
                 graphRoam: (_event: unknown, chart: unknown) => register(chart),
               }}
             />
