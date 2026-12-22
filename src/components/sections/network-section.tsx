@@ -1,30 +1,27 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { EmptyState, Legend, Panel } from "@/components/ui/dashboard-ui";
+import { FlowOverlay, type FlowOverlayHandle } from "@/components/ui/flow-overlay";
 import { ResponsiveECharts } from "@/components/ui/responsive-echarts";
 import { flowRampColor, formatMw } from "@/lib/chart-options/shared";
 import { formatSlotRange, type DashboardModel } from "@/lib/dashboard-computations";
 import {
-  areNetworkOverlayViewportsEqual,
   attachNetworkFlowChartRoamHook,
-  buildJapanGuideSvgPaths,
-  DEFAULT_NETWORK_OVERLAY_VIEWPORT,
   fitNetworkChartToMainland,
-  formatSvgMatrixTransform,
   isNetworkPowerPlantSource,
   readNetworkOverlayViewport,
   type NetworkFlowChartHostElement,
-  type NetworkOverlayViewport,
 } from "@/lib/geo";
 import { buildFlowNetworkOption, buildFlowNetworkTopology } from "@/lib/network-flow-builder";
 
-const JAPAN_PATHS = buildJapanGuideSvgPaths();
+/** 点と灰色の線は作り直しに時間がかかるため、時刻の操作が落ち着いてから更新する */
+const CHART_UPDATE_DELAY_MS = 150;
 const INTERTIE_COLOR = "#f47230";
 
-export function GridMap({ model, slot, isDark }: { model: DashboardModel; slot: number; isDark: boolean }) {
+export const GridMap = memo(function GridMap({ model, slot, isDark }: { model: DashboardModel; slot: number; isDark: boolean }) {
   const hostRef = useRef<NetworkFlowChartHostElement | null>(null);
-  const [viewport, setViewport] = useState<NetworkOverlayViewport>(DEFAULT_NETWORK_OVERLAY_VIEWPORT);
+  const overlayRef = useRef<FlowOverlayHandle | null>(null);
 
   const { data } = model;
   const published = slot < model.flowSlots;
@@ -64,10 +61,26 @@ export function GridMap({ model, slot, isDark }: { model: DashboardModel; slot: 
     [topology, lineSeries, interties, slot, isDark],
   );
 
+  const [chartOption, setChartOption] = useState(option);
+  useEffect(() => {
+    const timer = setTimeout(() => setChartOption(option), CHART_UPDATE_DELAY_MS);
+    return () => clearTimeout(timer);
+  }, [option]);
+
+  const flowPaths = useMemo(
+    () => [...majorFlowAnimationPaths, ...intertieAnimationPaths].map((path) => ({
+      id: path.id,
+      d: path.d,
+      width: path.strokeWidth,
+      color: path.kind === "intertie" ? INTERTIE_COLOR : flowRampColor(path.magnitude, isDark),
+    })),
+    [majorFlowAnimationPaths, intertieAnimationPaths, isDark],
+  );
+
   const register = useCallback((chart: unknown) => {
     attachNetworkFlowChartRoamHook(chart, hostRef.current);
     const next = readNetworkOverlayViewport(chart);
-    if (next) setViewport((current) => (areNetworkOverlayViewportsEqual(current, next) ? current : next));
+    if (next) overlayRef.current?.setViewport(next);
   }, []);
   useEffect(() => {
     const host = hostRef.current;
@@ -95,40 +108,18 @@ export function GridMap({ model, slot, isDark }: { model: DashboardModel; slot: 
           ]} />
           <div data-testid="network-flow-chart" role="img" aria-label="送電網の潮流マップ" className="relative aspect-[9/10] overflow-hidden rounded-lg bg-canvas md:aspect-auto md:h-[clamp(480px,calc(100dvh-13rem),1100px)]" ref={hostRef}>
             <ResponsiveECharts
-              option={option}
+              option={chartOption}
               style={{ height: "100%" }}
               onChartReady={(chart) => { fitNetworkChartToMainland(chart); register(chart); }}
               onEvents={{
-                finished: (_event: unknown, chart: unknown) => register(chart),
+                rendered: (_event: unknown, chart: unknown) => register(chart),
                 graphRoam: (_event: unknown, chart: unknown) => register(chart),
               }}
             />
-            <svg
-              className="pointer-events-none absolute inset-0"
-              viewBox={`0 0 ${viewport.width} ${viewport.height}`}
-              preserveAspectRatio="xMidYMid meet"
-              aria-hidden="true"
-              fill="none"
-              strokeLinecap="round"
-            >
-              <g data-testid="network-flow-overlay-roam" transform={formatSvgMatrixTransform(viewport.roam)}>
-                {JAPAN_PATHS.map((island) => (
-                  <path key={island.name} d={island.d} fill="var(--ink-2)" fillOpacity={0.07} stroke="var(--ink-2)" strokeOpacity={0.3} vectorEffect="non-scaling-stroke" />
-                ))}
-                {[...majorFlowAnimationPaths, ...intertieAnimationPaths].map((path) => {
-                  const color = path.kind === "intertie" ? INTERTIE_COLOR : flowRampColor(path.magnitude, isDark);
-                  return (
-                    <g key={path.id} stroke={color}>
-                      <path d={path.d} vectorEffect="non-scaling-stroke" strokeOpacity={0.35} strokeWidth={path.strokeWidth + 1} />
-                      <path d={path.d} vectorEffect="non-scaling-stroke" strokeWidth={path.strokeWidth} strokeDasharray="14 13" className="flow-dash" />
-                    </g>
-                  );
-                })}
-              </g>
-            </svg>
+            <FlowOverlay ref={overlayRef} paths={flowPaths} />
           </div>
         </>
       )}
     </Panel>
   );
-}
+});

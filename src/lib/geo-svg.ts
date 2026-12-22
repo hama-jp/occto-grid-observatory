@@ -46,6 +46,7 @@ export function flowMagnitudeColor(magnitude: number, alpha = 0.85): string {
 // Curved line / SVG path builders
 // ---------------------------------------------------------------------------
 
+/** ECharts の graph が curveness から求める制御点と同じ式。灰色の線と潮流の線を重ねるため、変えないこと */
 export function buildCurvedLineCoords(
   from: { x: number; y: number },
   to: { x: number; y: number },
@@ -55,14 +56,10 @@ export function buildCurvedLineCoords(
   const midY = (from.y + to.y) / 2;
   const dx = to.x - from.x;
   const dy = to.y - from.y;
-  const length = Math.hypot(dx, dy) || 1;
-  const normalX = -dy / length;
-  const normalY = dx / length;
-  const offset = length * curveness * 0.95;
 
   return [
     [from.x, from.y],
-    [midX + normalX * offset, midY + normalY * offset],
+    [midX + dy * curveness, midY - dx * curveness],
     [to.x, to.y],
   ];
 }

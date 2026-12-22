@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { memo, useMemo, useState } from "react";
 import { DataTable, EmptyState, Panel, TimeChart } from "@/components/ui/dashboard-ui";
 import { buildLineHeatmapOption } from "@/lib/chart-options/flows";
 import { formatMw } from "@/lib/chart-options/shared";
@@ -18,7 +18,7 @@ const SORTS = {
   current: "選択時刻の潮流が大きい順",
 } as const;
 
-export function LineExplorer({ model, area, slot, isDark, isMobile, onSelectSlot }: {
+export const LineExplorer = memo(function LineExplorer({ model, area, slot, isDark, isMobile, onSelectSlot }: {
   model: DashboardModel;
   area: string;
   slot: number;
@@ -108,4 +108,4 @@ export function LineExplorer({ model, area, slot, isDark, isMobile, onSelectSlot
       </Panel>
     </>
   );
-}
+});

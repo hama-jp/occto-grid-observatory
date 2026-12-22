@@ -267,7 +267,7 @@ export function buildNetworkNodes(
           category: categoryIndex.get(area) ?? 0,
           value: degree,
           nodeType: isConverterStationName(station) ? "converter" : "ss",
-          shouldLabel: stationLabelIds.has(stationNodeId),
+          ...(stationLabelIds.has(stationNodeId) ? { label: { show: true, formatter: "{b}" } } : {}),
           x: position.x,
           y: position.y,
           symbolSize: isConverterStationName(station) ? 8 : 6,
@@ -301,7 +301,7 @@ export function buildNetworkNodes(
       sourceType: plant.sourceType,
       dailyKwh: plant.dailyKwh,
       maxOutputManKw: roundTo(plant.maxOutputManKw, 2),
-      shouldLabel: ratio >= 0.5,
+      ...(ratio >= 0.5 ? { label: { show: true, formatter: "{b}" } } : {}),
       x: base.x,
       y: base.y,
       symbol: "rect",
@@ -310,8 +310,6 @@ export function buildNetworkNodes(
         color: "#f2a600",
         borderColor: "#ffffff",
         borderWidth: 1,
-        shadowBlur: 4,
-        shadowColor: "rgba(15,23,42,0.16)",
       },
     });
   });
