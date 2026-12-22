@@ -16,7 +16,7 @@ import {
 import { buildFlowNetworkOption, buildFlowNetworkTopology } from "@/lib/network-flow-builder";
 
 /** 点と灰色の線は作り直しに時間がかかるため、時刻の操作が落ち着いてから更新する */
-const CHART_UPDATE_DELAY_MS = 150;
+const CHART_UPDATE_DELAY_MS = 250;
 const INTERTIE_COLOR = "#f47230";
 
 export const GridMap = memo(function GridMap({ model, slot, isDark }: { model: DashboardModel; slot: number; isDark: boolean }) {

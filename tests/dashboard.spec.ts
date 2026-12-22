@@ -245,6 +245,38 @@ test("grid map marks stay aligned with the coastline while playing and zooming",
   }
 });
 
+test("flow dashes keep the chart scale and the chart recovers from a stale size", async ({ page }) => {
+  await waitForDashboardReady(page);
+  await openView(page, "送電網");
+  const chart = page.getByTestId("network-flow-chart");
+  await waitForChartSurface(chart);
+
+  // グラフの大きさが枠とずれた状態を作り、破線が伸縮しないことと、元の大きさに戻ることを確かめる
+  const result = await chart.evaluate(async (host) => {
+    type Chart = { getWidth: () => number; getHeight: () => number; resize: (size: { width: number; height: number }) => void };
+    type Fiber = { return: Fiber | null; stateNode: { echarts?: { getInstanceByDom: (node: Element) => Chart } } | null };
+    const element = host.querySelector("[_echarts_instance_]")!;
+    const key = Object.keys(element).find((name) => name.startsWith("__reactFiber"))!;
+    let fiber: Fiber | null = (element as unknown as Record<string, Fiber>)[key];
+    while (fiber && !fiber.stateNode?.echarts) fiber = fiber.return;
+    const instance = fiber!.stateNode!.echarts!.getInstanceByDom(element);
+    instance.resize({ width: host.clientWidth + 19, height: host.clientHeight + 42 });
+
+    const canvas = Array.from(host.querySelectorAll("canvas")).at(-1)!;
+    let worst = 0;
+    for (let frame = 0; frame < 40; frame += 1) {
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+      const rect = canvas.getBoundingClientRect();
+      const ratio = window.devicePixelRatio;
+      worst = Math.max(worst, Math.abs((rect.width * ratio) / canvas.width - 1), Math.abs((rect.height * ratio) / canvas.height - 1));
+    }
+    return { worst, widthGap: instance.getWidth() - host.clientWidth, heightGap: instance.getHeight() - host.clientHeight };
+  });
+  expect(result.worst).toBeLessThan(0.002);
+  expect(result.widthGap).toBe(0);
+  expect(result.heightGap).toBe(0);
+});
+
 test("chart panels keep visible signal", async ({ page }) => {
   await waitForDashboardReady(page);
   await expectLocatorToContainChartSignal(page.getByTestId("generation-trend-chart"), 0.1);

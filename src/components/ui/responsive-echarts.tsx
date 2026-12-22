@@ -70,6 +70,12 @@ export function ResponsiveECharts({
     (chart: EChartsType) => {
       chartRef.current = chart;
       resizeChart();
+      // 枠の変化を取りこぼしても、次の描画で大きさを合わせ直す
+      chart.on("rendered", () => {
+        const host = hostRef.current;
+        if (host && host.clientWidth > 0 && host.clientHeight > 0
+          && (chart.getWidth() !== host.clientWidth || chart.getHeight() !== host.clientHeight)) resizeChart();
+      });
       onChartReady?.(chart);
     },
     [onChartReady, resizeChart],
