@@ -268,63 +268,6 @@ export function buildFlowNetworkOption(
     },
     series: [
       {
-        type: "lines",
-        coordinateSystem: "none",
-        polyline: true,
-        silent: false,
-        z: 3,
-        data: intertieFacilityLineData,
-        tooltip: {
-          formatter: (params: {
-            data: {
-              sourceArea: string;
-              targetArea: string;
-              absMw: number;
-              peakAbsMw: number;
-              intertieNames: Set<string>;
-              currentType: "ac" | "dc";
-            };
-          }) =>
-            `${params.data.sourceArea} → ${params.data.targetArea}<br/>区分: ${
-              params.data.currentType === "dc" ? "直流連系線" : "連系線"
-            }<br/>${selectedFlowDateTimeLabel}<br/>潮流: ${decimalFmt.format(
-              params.data.absMw,
-            )} MW<br/>当日最大: ${numberFmt.format(params.data.peakAbsMw)} MW<br/>連系線: ${Array.from(
-              params.data.intertieNames,
-            ).join(" / ")}`,
-        },
-        lineStyle: {
-          opacity: 0.7,
-        },
-      },
-      {
-        type: "lines",
-        coordinateSystem: "none",
-        polyline: true,
-        silent: false,
-        z: 1,
-        data: intertieBridgeLineData,
-        tooltip: {
-          formatter: (params: {
-            data: {
-              sourceArea: string;
-              targetArea: string;
-              absMw: number;
-              peakAbsMw: number;
-              intertieNames: Set<string>;
-            };
-          }) =>
-            `${params.data.sourceArea} → ${params.data.targetArea}<br/>区分: 連系線（エリア橋）<br/>${selectedFlowDateTimeLabel}<br/>潮流: ${decimalFmt.format(
-              params.data.absMw,
-            )} MW<br/>当日最大: ${numberFmt.format(params.data.peakAbsMw)} MW<br/>連系線: ${Array.from(
-              params.data.intertieNames,
-            ).join(" / ")}`,
-        },
-        lineStyle: {
-          opacity: 0.42,
-        },
-      },
-      {
         type: "graph",
         layout: "none",
         roam: true,
@@ -345,16 +288,7 @@ export function buildFlowNetworkOption(
           opacity: 0.72,
         },
         label: {
-          show: true,
-          formatter: (params: {
-            data: { nodeType?: "ss" | "power" | "converter"; shouldLabel?: boolean; value?: number };
-            name: string;
-          }) => {
-            if (params.data.shouldLabel) {
-              return params.name;
-            }
-            return "";
-          },
+          show: false,
           position: "right",
           color: isDark ? "#e8eaed" : "#1f2937",
           fontSize: 10,
@@ -367,9 +301,6 @@ export function buildFlowNetworkOption(
         },
         emphasis: {
           focus: "adjacency",
-          label: {
-            show: true,
-          },
           lineStyle: {
             opacity: 0.95,
           },
