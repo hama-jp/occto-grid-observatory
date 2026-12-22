@@ -1,86 +1,110 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import {
   AREA_ORDER,
-  expectLocatorToContainMotion,
   buildMockDashboardDatePayload,
   expectLocatorToContainChartSignal,
+  expectLocatorToContainMotion,
   getSelectOptions,
+  openView,
   waitForChartSurface,
   waitForDashboardReady,
 } from "./helpers/dashboard";
 
-test("dashboard smoke renders key sections", async ({ page }) => {
-  await waitForDashboardReady(page);
+const heading = (page: Page, name: string | RegExp) => page.getByRole("heading", { level: 2, name });
 
-  await expect(page.getByText("全国発電量")).toBeVisible();
-  await expect(page.getByText("最大ユニット")).toBeVisible();
-  await expect(page.getByRole("heading", { level: 2, name: "エリア別需給カード" })).toBeVisible();
-  await expect(page.getByRole("heading", { level: 2, name: "エリア予備率（30分推移）" })).toBeVisible();
-  await expect(page.getByRole("heading", { level: 2, name: "発電方式 構成比" })).toBeVisible();
-  await expect(page.getByRole("heading", { level: 2, name: "エリアネットワーク潮流（地域内送電線）" })).toBeVisible();
+test("each view renders its key panels", async ({ page }) => {
+  await waitForDashboardReady(page);
+  await expect(page.getByTestId("summary")).toBeVisible();
+  await expect(page.getByTestId("area-map")).toBeVisible();
+  await expect(page.getByTestId("area-table")).toBeVisible();
+
+  await openView(page, "需給");
+  await waitForChartSurface(page.getByTestId("reserve-heatmap"));
+  await waitForChartSurface(page.getByTestId("supply-panel"));
+
+  await openView(page, "発電");
+  await waitForChartSurface(page.getByTestId("generation-trend-chart"));
+  await expect(page.getByTestId("source-mix-panel")).toBeVisible();
+  await expect(page.getByTestId("unit-panel")).toBeVisible();
+
+  await openView(page, "連系線");
+  await expect(page.getByTestId("intertie-panel")).toBeVisible();
+
+  await openView(page, "送電網");
+  await waitForChartSurface(page.getByTestId("network-flow-chart"));
+  await waitForChartSurface(page.getByTestId("line-heatmap"));
+  await expect(page.getByTestId("line-table-panel")).toBeVisible();
+
+  await openView(page, "データ");
+  await expect(heading(page, "数値の読み方")).toBeVisible();
 });
 
-test("area selectors use utility-area ordering by default", async ({ page }) => {
+test("area selector and table use utility-area ordering", async ({ page }) => {
   await waitForDashboardReady(page);
-
-  const headerAreaSelect = page.getByLabel("エリア", { exact: true });
-  const trendAreaSelect = page.getByLabel("表示エリア", { exact: true }).first();
-  const donutAreaSelect = page.getByLabel("表示エリア", { exact: true }).nth(1);
-
-  await expect(headerAreaSelect).toBeVisible();
-  await expect(trendAreaSelect).toBeVisible();
-  await expect(donutAreaSelect).toBeVisible();
-
-  await expect(await getSelectOptions(headerAreaSelect)).toEqual(["全エリア", ...AREA_ORDER]);
-  await expect(await getSelectOptions(trendAreaSelect)).toEqual(["全エリア", ...AREA_ORDER]);
-  await expect(await getSelectOptions(donutAreaSelect)).toEqual(["全エリア", ...AREA_ORDER]);
+  expect(await getSelectOptions(page.getByLabel("エリア", { exact: true }))).toEqual(["全国", ...AREA_ORDER]);
+  expect(await page.getByTestId("area-table").locator("tbody tr td:first-child").allInnerTexts()).toEqual([...AREA_ORDER]);
 });
 
-test("area supply cards use utility-area ordering by default", async ({ page }) => {
+test("area selection is shared by every view and kept in the URL", async ({ page }) => {
   await waitForDashboardReady(page);
+  await page.getByTestId("area-map").getByRole("button", { name: /^九州 / }).click();
+  await expect(page.getByLabel("エリア", { exact: true })).toHaveValue("九州");
+  await expect(page.getByTestId("summary")).toContainText("九州の需要");
 
-  const areaCardHeadings = page
-    .locator("section")
-    .filter({ has: page.getByRole("heading", { level: 2, name: "エリア別需給カード" }) })
-    .locator("article h3");
+  await openView(page, "発電");
+  await expect(heading(page, "発電ユニット（九州）")).toBeVisible();
+  await expect.poll(() => new URL(page.url()).searchParams.get("area")).toBe("九州");
 
-  await expect(areaCardHeadings).toHaveCount(AREA_ORDER.length);
-  await expect(areaCardHeadings.first()).toHaveText("北海道");
-  await expect(areaCardHeadings.last()).toHaveText("沖縄");
+  await page.reload();
+  await expect(page.getByRole("heading", { level: 1 })).toContainText("発電");
+  await expect(heading(page, "発電ユニット（九州）")).toBeVisible();
 });
 
-test("overview mode hides deep-dive sections", async ({ page }) => {
+test("time slider updates every time-scoped panel", async ({ page }) => {
   await waitForDashboardReady(page);
-
-  await page.getByRole("button", { name: "俯瞰モード" }).click();
-
-  await expect(page.getByRole("heading", { level: 2, name: "エリア別需給カード" })).toBeVisible();
-  await expect(page.getByRole("heading", { level: 2, name: "発電方式 構成比" })).toBeVisible();
-  await expect(page.getByRole("heading", { level: 2, name: "発電方式別 30分推移（1時間換算MWh）" })).toHaveCount(0);
-  await expect(page.getByRole("heading", { level: 2, name: "エリアネットワーク潮流（地域内送電線）" })).toBeVisible();
-  await expect(page.getByRole("heading", { level: 2, name: "高発電ユニット上位" })).toHaveCount(0);
-});
-
-test("time slider updates the network timestamp and keeps charts rendered", async ({ page }) => {
-  await waitForDashboardReady(page);
-
-  const slider = page.getByLabel("ネットワーク潮流の表示時刻");
-  const timestamp = page.getByTestId("selected-flow-datetime");
-  const maxValue = Number((await slider.getAttribute("max")) ?? "0");
-
-  expect(maxValue).toBeGreaterThan(0);
+  const slider = page.getByLabel("表示時刻", { exact: true });
+  await expect(slider).toHaveAttribute("max", "47");
 
   await slider.focus();
   await page.keyboard.press("Home");
-
-  const firstTimestamp = (await timestamp.textContent())?.trim();
-  expect(firstTimestamp).toBeTruthy();
+  await expect(page.getByTestId("selected-slot")).toHaveText("00:00–00:30");
+  await expect(page.getByTestId("area-map-panel")).toContainText("00:00–00:30");
 
   await page.keyboard.press("End");
+  await expect(page.getByTestId("selected-slot")).toHaveText("23:30–24:00");
+  await expect(page.getByTestId("area-map-panel")).toContainText("23:30–24:00");
+  await expect(page.getByTestId("area-table")).toContainText("23:30–24:00");
+  await waitForChartSurface(page.getByTestId("generation-trend-chart"));
+});
 
-  await expect.poll(async () => (await timestamp.textContent())?.trim()).not.toBe(firstTimestamp);
-  await waitForChartSurface(page.getByTestId("network-flow-chart"));
-  await waitForChartSurface(page.getByTestId("inter-area-flow-chart"));
+test("clicking a chart selects the time at that position", async ({ page }) => {
+  await waitForDashboardReady(page, "?time=0000");
+  const chart = page.getByTestId("generation-trend-chart");
+  const box = await chart.boundingBox();
+  if (!box) throw new Error("chart has no box");
+  await expect(async () => {
+    await chart.click({ position: { x: box.width * 0.6, y: box.height * 0.5 } });
+    await expect(page.getByTestId("selected-slot")).not.toHaveText("00:00–00:30", { timeout: 1000 });
+  }).toPass();
+});
+
+test("chart panels offer the same values as a table", async ({ page }) => {
+  await waitForDashboardReady(page);
+  const panel = page.getByTestId("generation-trend-panel");
+  await panel.getByRole("button", { name: "表で見る" }).click();
+  await expect(panel.locator("tbody tr")).toHaveCount(48);
+  await panel.getByRole("button", { name: "グラフで見る" }).click();
+  await waitForChartSurface(page.getByTestId("generation-trend-chart"));
+});
+
+test("unit list can be searched and expanded", async ({ page }) => {
+  await waitForDashboardReady(page, "?view=generation");
+  const panel = page.getByTestId("unit-panel");
+  await panel.getByLabel("発電所を検索").fill("玄海");
+  const rows = panel.locator("tbody button");
+  await expect(rows.first()).toContainText("玄海");
+  await rows.first().click();
+  await waitForChartSurface(panel.getByRole("img"));
 });
 
 test("charts follow their containers when the viewport is resized", async ({ page }) => {
@@ -104,6 +128,7 @@ test("charts follow their containers when the viewport is resized", async ({ pag
 
 test("network flow chart keeps visible motion on major lines", async ({ page }) => {
   await waitForDashboardReady(page);
+  await openView(page, "送電網");
 
   const chart = page.getByTestId("network-flow-chart");
   await waitForChartSurface(chart);
@@ -112,6 +137,7 @@ test("network flow chart keeps visible motion on major lines", async ({ page }) 
 
 test("network overlay tracks graph roam transforms", async ({ page }) => {
   await waitForDashboardReady(page);
+  await openView(page, "送電網");
 
   const chart = page.getByTestId("network-flow-chart");
   const overlayRoam = page.getByTestId("network-flow-overlay-roam");
@@ -160,51 +186,65 @@ test("network overlay tracks graph roam transforms", async ({ page }) => {
   await expect.poll(async () => await overlayRoam.getAttribute("transform")).not.toBe(beforeZoomTransform);
 });
 
-test("donut and bar chart panels keep visible chart signal", async ({ page }) => {
+test("chart panels keep visible signal", async ({ page }) => {
   await waitForDashboardReady(page);
-
-  await expectLocatorToContainChartSignal(page.getByTestId("source-composition-panel"), 0.035);
-  await expectLocatorToContainChartSignal(page.getByTestId("area-total-generation-panel"), 0.04);
-  await expectLocatorToContainChartSignal(page.getByTestId("inter-area-flow-panel"), 0.045);
+  await expectLocatorToContainChartSignal(page.getByTestId("generation-trend-chart"), 0.1);
+  await openView(page, "発電");
+  await expectLocatorToContainChartSignal(page.getByTestId("source-mix-panel"), 0.035);
+  await expectLocatorToContainChartSignal(page.getByTestId("area-generation-panel"), 0.035);
 });
 
 test("date selector reloads dashboard data for another day", async ({ page }) => {
-  const targetDate = "2026/03/25";
-  const targetInputDate = "2026-03-25";
-  const targetStamp = "20260325";
-
-  await page.route(`**/data/normalized/dashboard-${targetStamp}.json`, async (route) => {
-    await route.fulfill({
-      status: 200,
-      contentType: "application/json; charset=utf-8",
-      body: buildMockDashboardDatePayload(targetDate),
-    });
-  });
-
+  await page.route("**/data/normalized/dashboard-20260325.json", (route) => route.fulfill({
+    contentType: "application/json; charset=utf-8",
+    body: buildMockDashboardDatePayload("2026/03/25"),
+  }));
   await waitForDashboardReady(page);
-
   const dateInput = page.getByLabel("対象日", { exact: true });
-  const headerSummary = page.getByText(/対象日:/);
+  await dateInput.fill("2026-03-25");
 
-  await dateInput.fill(targetInputDate);
-
-  await expect(headerSummary).toContainText(targetDate);
-  await expect(dateInput).toHaveValue(targetInputDate);
-  await expect(page.getByText("読み込み中...")).toHaveCount(0);
-  await expect(page.getByText(/対象日: 2026\/03\/25/)).toBeVisible();
-  await expect(page.getByRole("heading", { level: 2, name: "エリア別需給カード" })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1 })).toContainText("2026/03/25");
+  await expect(dateInput).toHaveValue("2026-03-25");
+  await expect(page.getByText("読み込み中…")).toHaveCount(0);
+  await expect(page.getByTestId("area-map")).toBeVisible();
 });
 
-test("date selector shows a clear message when the selected day is unavailable", async ({ page }) => {
-  await waitForDashboardReady(page);
+test("an unavailable day keeps the shown date and says so", async ({ page }) => {
+  await waitForDashboardReady(page, "?date=2029-12-31");
+  await expect(page.getByText(/2029\/12\/31 のデータはありません。\d{4}\/\d{2}\/\d{2} を表示しています。/)).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1 })).not.toContainText("2029/12/31");
+});
 
-  const headerSummary = page.getByText(/対象日:/);
-  const dateInput = page.getByLabel("対象日", { exact: true });
+test("missing interties are not shown as zero flow", async ({ page }) => {
+  await page.route("**/data/normalized/dashboard-20260325.json", (route) => route.fulfill({
+    contentType: "application/json; charset=utf-8",
+    body: buildMockDashboardDatePayload("2026/03/25", (fixture) => {
+      (fixture.flows as { intertieSeries: unknown[] }).intertieSeries = [];
+    }),
+  }));
+  await waitForDashboardReady(page, "?date=2026-03-25");
+  await expect(page.getByText(/連系線データの一部を取得できていません/)).toBeVisible();
+  await expect(page.getByTestId("area-table").getByRole("row", { name: /^九州/ })).toContainText("連系線データ欠測");
+});
 
-  // Use a far-future date that is guaranteed to have no data
-  await dateInput.fill("2029-12-31");
+test("interties published as zero all day are listed separately", async ({ page }) => {
+  await page.route("**/data/normalized/dashboard-20260325.json", (route) => route.fulfill({
+    contentType: "application/json; charset=utf-8",
+    body: buildMockDashboardDatePayload("2026/03/25", (fixture) => {
+      const { intertieSeries } = fixture.flows as { intertieSeries: Array<{ intertieName: string; values: number[]; peakAbsMw: number; avgMw: number }> };
+      const line = intertieSeries.find((item) => item.intertieName.includes("越前嶺南"));
+      if (!line) throw new Error("fixture has no 越前嶺南線");
+      Object.assign(line, { values: line.values.map(() => 0), peakAbsMw: 0, avgMw: 0 });
+    }),
+  }));
+  await waitForDashboardReady(page, "?date=2026-03-25&view=intertie");
+  const panel = page.getByTestId("intertie-panel");
+  await expect(panel.getByText(/公表値が終日0の線/)).toBeVisible();
+  await expect(panel.getByRole("heading", { level: 3, name: "越前嶺南線" })).toHaveCount(0);
+});
 
-  await expect(page.getByText(/2029\/12\/31 の公開データはまだありません。最新は /)).toBeVisible();
-  await expect(headerSummary).not.toContainText("2029/12/31");
-  await expect(page.getByText("読み込み中...")).toHaveCount(0);
+test("old data is labelled as not current", async ({ page }) => {
+  await page.clock.setFixedTime(new Date("2030-01-01T00:00:00Z"));
+  await page.goto("./");
+  await expect(page.getByText(/現在の需給状況ではありません/)).toBeVisible();
 });

@@ -1,39 +1,16 @@
 import { describe, expect, test } from "vitest";
-import {
-  buildAreaGenerationTimeSeriesOption,
-  calculateGenerationYAxisMax,
-  type AreaGenerationSeries,
-} from "./generator-status";
+import { buildUnitOption } from "./generator-status";
+import { formatMw } from "./shared";
 
-const series = (data: number[]): AreaGenerationSeries => ({
-  name: "発電所",
-  color: "#0f766e",
-  data,
-});
-
-describe("generator status chart axes", () => {
-  test("calculates a rounded common maximum across all areas", () => {
-    expect(calculateGenerationYAxisMax([
-      [series([100, 450])],
-      [series([2_100, 3_800])],
-      [series([900, 1_200])],
-    ])).toBe(5_000);
+describe("unit output chart", () => {
+  test("converts 30-minute kWh to average MW and leaves unpublished slots empty", () => {
+    const option = buildUnitOption([500_000, 250_000, 0], 2, 0, false);
+    expect(option.series[0].data).toEqual([1000, 500, null]);
   });
 
-  test("applies the supplied common range to an area chart", () => {
-    const option = buildAreaGenerationTimeSeriesOption(
-      [series([100, 450])],
-      ["00:00", "00:30"],
-      "#0f766e",
-      false,
-      false,
-      5_000,
-    ) as { yAxis: { min: number; max: number } };
-
-    expect(option.yAxis).toMatchObject({ min: 0, max: 5_000 });
-  });
-
-  test("leaves the upper bound automatic when all data is empty or zero", () => {
-    expect(calculateGenerationYAxisMax([[], [series([0, 0])]])).toBeUndefined();
+  test("shows a dash, not zero, for missing values", () => {
+    expect(formatMw(null)).toBe("—");
+    expect(formatMw(0)).toBe("0 MW");
+    expect(formatMw(-0.2)).toBe("0 MW");
   });
 });

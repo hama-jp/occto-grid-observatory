@@ -2,86 +2,56 @@
 
 import { useEffect, useMemo, useState } from "react";
 import type { DashboardData } from "@/lib/dashboard-types";
-import { toDateStamp, formatJstDateTime } from "@/lib/formatters";
+import { buildDashboardModel } from "@/lib/dashboard-computations";
+import { toDateStamp } from "@/lib/formatters";
 
-export function useDashboardData(initialData: DashboardData, availableDates: string[]) {
-  const [data, setData] = useState<DashboardData>(initialData);
-  const [selectedDate, setSelectedDate] = useState<string>(initialData.meta.targetDate);
-  const [isDateLoading, setIsDateLoading] = useState<boolean>(false);
-  const [dateError, setDateError] = useState<string | null>(null);
+/**
+ * 対象日のデータを読み込む。読み込み中・失敗時は直前の日のデータを保持し、
+ * 表示中の日付は必ず data.meta.targetDate（実際に描画している日）を使う。
+ */
+export function useDashboardData(initialData: DashboardData, availableDates: string[], requestedDate: string | null) {
+  const [data, setData] = useState(initialData);
+  const [failedDate, setFailedDate] = useState<string | null>(null);
 
-  const filteredIntertieSeries = useMemo(
-    () => (data.flows.intertieSeries ?? []).filter((row) => row.sourceArea !== "不明" && row.targetArea !== "不明"),
-    [data.flows.intertieSeries],
+  const dates = useMemo(
+    () => Array.from(new Set([...availableDates, initialData.meta.targetDate])).sort(),
+    [availableDates, initialData.meta.targetDate],
   );
-
-  const fetchedAtLabel = useMemo(() => formatJstDateTime(initialData.meta.fetchedAt), [initialData.meta.fetchedAt]);
-
-  const selectableDates = useMemo(() => {
-    const merged = new Set<string>([...availableDates, initialData.meta.targetDate, data.meta.targetDate]);
-    return Array.from(merged).sort((a, b) => toDateStamp(b).localeCompare(toDateStamp(a), "en"));
-  }, [availableDates, data.meta.targetDate, initialData.meta.targetDate]);
-
-  const availableDateSet = useMemo(() => new Set<string>(selectableDates), [selectableDates]);
-  const earliestAvailableDate = selectableDates.at(-1) ?? data.meta.targetDate;
-  const latestAvailableDate = selectableDates[0] ?? data.meta.targetDate;
-  const selectedDateIsAvailable = availableDateSet.has(selectedDate);
+  const latestDate = dates[dates.length - 1];
+  const wantedDate = requestedDate ?? initialData.meta.targetDate;
+  const isAvailable = dates.includes(wantedDate);
+  const needsLoad = isAvailable && wantedDate !== data.meta.targetDate;
 
   useEffect(() => {
-    if (!selectedDateIsAvailable || selectedDate === data.meta.targetDate) {
-      return;
-    }
-
-    let cancelled = false;
-    const previousDate = data.meta.targetDate;
-
-    const fetchByDate = async (): Promise<void> => {
-      setIsDateLoading(true);
-      setDateError(null);
-
+    if (!needsLoad) return;
+    const controller = new AbortController();
+    const load = async () => {
       try {
-        const dateStamp = toDateStamp(selectedDate);
-        const dataBasePath = process.env.NEXT_PUBLIC_BASE_PATH || "";
-        const response = await fetch(`${dataBasePath}/data/normalized/dashboard-${dateStamp}.json`, { cache: "no-store" });
-        if (!response.ok) {
-          throw new Error(`data not found for ${selectedDate}`);
-        }
-        const nextData = (await response.json()) as DashboardData;
-        if (cancelled) {
-          return;
-        }
-        setData(nextData);
-      } catch (error: unknown) {
-        if (cancelled) {
-          return;
-        }
-        setDateError(error instanceof Error ? error.message : "対象日のデータを読み込めませんでした");
-        setSelectedDate(previousDate);
-      } finally {
-        if (!cancelled) {
-          setIsDateLoading(false);
-        }
+        const base = process.env.NEXT_PUBLIC_BASE_PATH || "";
+        const response = await fetch(`${base}/data/normalized/dashboard-${toDateStamp(wantedDate)}.json`, {
+          cache: "no-cache",
+          signal: controller.signal,
+        });
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        const next = (await response.json()) as DashboardData;
+        if (controller.signal.aborted) return;
+        setData(next);
+        setFailedDate(null);
+      } catch {
+        if (!controller.signal.aborted) setFailedDate(wantedDate);
       }
     };
+    void load();
+    return () => controller.abort();
+  }, [needsLoad, wantedDate]);
 
-    void fetchByDate();
-    return () => {
-      cancelled = true;
-    };
-  }, [data.meta.targetDate, selectedDate, selectedDateIsAvailable]);
+  const model = useMemo(() => buildDashboardModel(data), [data]);
+  const failed = failedDate === wantedDate && needsLoad;
+  const error = !isAvailable
+    ? `${wantedDate} のデータはありません。${data.meta.targetDate} を表示しています。`
+    : failed
+      ? `${wantedDate} のデータを読み込めませんでした。${data.meta.targetDate} を表示しています。`
+      : null;
 
-  return {
-    data,
-    filteredIntertieSeries,
-    fetchedAtLabel,
-    selectedDate,
-    setSelectedDate,
-    isDateLoading,
-    dateError,
-    setDateError,
-    selectableDates,
-    availableDateSet,
-    earliestAvailableDate,
-    latestAvailableDate,
-  };
+  return { model, dates, latestDate, isLoading: needsLoad && !failed, error };
 }

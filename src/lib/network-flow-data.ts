@@ -6,7 +6,6 @@
  */
 
 import type { DashboardData } from "@/lib/dashboard-types";
-import { FLOW_AREA_COLORS, INTERTIE_RATED_CAPACITY_MW } from "@/lib/constants";
 import { roundTo, clamp, compareAreaOrder } from "@/lib/formatters";
 import {
   parseDirection,
@@ -274,9 +273,7 @@ export function buildNetworkNodes(
           symbolSize: isConverterStationName(station) ? 8 : 6,
           symbol: isConverterStationName(station) ? "diamond" : "circle",
           itemStyle: {
-            color: isConverterStationName(station)
-              ? "#0f766e"
-              : (FLOW_AREA_COLORS[area] ?? FLOW_AREA_COLORS.default),
+            color: isConverterStationName(station) ? "#6a4ce2" : "#7c838e",
             borderColor: "#ffffff",
             borderWidth: 1,
           },
@@ -310,7 +307,7 @@ export function buildNetworkNodes(
       symbol: "rect",
       symbolSize: 4.2 + ratio * 7.4,
       itemStyle: {
-        color: FLOW_AREA_COLORS[plant.area] ?? FLOW_AREA_COLORS.default,
+        color: "#f2a600",
         borderColor: "#ffffff",
         borderWidth: 1,
         shadowBlur: 4,
@@ -330,6 +327,7 @@ export function buildFlowAnimationPaths(
   renderedLinks: Array<NetworkLink & { lineStyle: { width: number; curveness: number } }>,
   nodePointById: Map<string, { x: number; y: number }>,
   maxAnimatedFlowLinesPerArea: number,
+  scaleMaxMw: number,
 ): NetworkAnimationPath[] {
   const animatedFlowLines = Array.from(
     renderedLinks.reduce((lineGroups, line) => {
@@ -364,40 +362,21 @@ export function buildFlowAnimationPaths(
     })
     .filter((item) => item !== null);
 
-  const maxAnimatedFlowMw = Math.max(...animatedFlowLines.map((line) => line.absAvgMw), 1);
   return animatedFlowLines.map((line, index) => ({
     id: `major-flow-${index}`,
     d: buildSvgQuadraticPath(line.coords),
     strokeWidth: Math.max(1.3, line.lineStyle.width + 0.2),
     durationSeconds: roundTo(1.7 + (index % 4) * 0.18, 2),
     delaySeconds: roundTo((index % 5) * 0.12, 2),
-    magnitude: clamp(line.absAvgMw / maxAnimatedFlowMw, 0, 1),
+    magnitude: clamp(line.absAvgMw / scaleMaxMw, 0, 1),
   }));
 }
 
 export function buildIntertieAnimationPaths(
   intertieFacilityLines: Array<IntertieFacility & { coords: Array<[number, number]>; lineStyle: { width: number } }>,
   intertieBridgeLines: Array<IntertieBridge & { coords: Array<[number, number]>; lineStyle?: { width: number } }>,
+  scaleMaxMw: number,
 ): NetworkAnimationPath[] {
-  const maxAbsIntertieForAnim = Math.max(
-    ...intertieFacilityLines.map((line) => line.absMw),
-    ...intertieBridgeLines.map((line) => line.absMw),
-    1,
-  );
-
-  const computeIntertieCongestionPct = (names: Set<string>, absMw: number): number | undefined => {
-    let totalCapacity = 0;
-    let matched = false;
-    for (const name of names) {
-      const cap = INTERTIE_RATED_CAPACITY_MW[name];
-      if (cap) {
-        totalCapacity += cap.capacityMw;
-        matched = true;
-      }
-    }
-    return matched && totalCapacity > 0 ? roundTo((absMw / totalCapacity) * 100, 1) : undefined;
-  };
-
   return [
     ...intertieFacilityLines.map((line, index) => ({
       id: `intertie-facility-${index}`,
@@ -405,11 +384,10 @@ export function buildIntertieAnimationPaths(
       strokeWidth: Math.max(2.6, line.lineStyle.width + 0.5),
       durationSeconds: roundTo(2.2 + (index % 3) * 0.22, 2),
       delaySeconds: roundTo((index % 4) * 0.15, 2),
-      magnitude: clamp(line.absMw / maxAbsIntertieForAnim, 0, 1),
+      magnitude: clamp(line.absMw / scaleMaxMw, 0, 1),
       kind: "intertie" as const,
       currentType: line.currentType,
       label: `${Array.from(line.intertieNames).join("/")} ${decimalFmt.format(line.absMw)}MW`,
-      congestionPct: computeIntertieCongestionPct(line.intertieNames, line.absMw),
     })),
     ...intertieBridgeLines.map((line, index) => ({
       id: `intertie-bridge-${index}`,
@@ -417,11 +395,10 @@ export function buildIntertieAnimationPaths(
       strokeWidth: Math.max(2.4, (line.lineStyle?.width ?? 2) + 0.4),
       durationSeconds: roundTo(2.4 + (index % 3) * 0.2, 2),
       delaySeconds: roundTo((index % 4) * 0.18, 2),
-      magnitude: clamp(line.absMw / maxAbsIntertieForAnim, 0, 1),
+      magnitude: clamp(line.absMw / scaleMaxMw, 0, 1),
       kind: "intertie" as const,
       currentType: undefined,
       label: `${Array.from(line.intertieNames).join("/")} ${decimalFmt.format(line.absMw)}MW`,
-      congestionPct: computeIntertieCongestionPct(line.intertieNames, line.absMw),
     })),
   ];
 }
@@ -433,15 +410,12 @@ export function buildIntertieAnimationPaths(
 export function buildRenderedLinks(
   links: NetworkLink[],
   stationPositions: Map<string, { x: number; y: number }>,
+  scaleMaxMw: number,
 ): Array<NetworkLink & { lineStyle: { width: number; opacity: number; curveness: number; color: string }; z: number }> {
-  const maxAbsIntra = Math.max(
-    ...links.filter((line) => line.kind === "intra").map((line) => line.absAvgMw),
-    1,
-  );
   const linkCurveness = buildLinkCurvenessMap(links, stationPositions);
 
   return links.map((line) => {
-    const ratio = line.absAvgMw / maxAbsIntra;
+    const ratio = line.absAvgMw / scaleMaxMw;
     const curveness = linkCurveness.get(`${line.source}=>${line.target}`) ?? 0.04;
     return {
       ...line,
@@ -449,7 +423,7 @@ export function buildRenderedLinks(
         width: 0.7 + ratio * 2.8,
         opacity: 0.58,
         curveness,
-        color: line.value >= 0 ? "rgba(249,115,22,0.9)" : "rgba(30,64,175,0.9)",
+        color: "#8a929e",
       },
       z: 2,
     };
@@ -458,15 +432,15 @@ export function buildRenderedLinks(
 
 export function buildIntertieBridgeLines(
   intertieBridgeMap: Map<string, IntertieBridge>,
+  scaleMaxMw: number,
 ) {
-  const maxAbsIntertie = Math.max(...Array.from(intertieBridgeMap.values()).map((item) => item.absMw), 1);
   return Array.from(intertieBridgeMap.values())
     .map((bridge) => {
       const endpoints = buildAreaBridgeEndpoints(bridge.sourceArea, bridge.targetArea);
       if (!endpoints) {
         return null;
       }
-      const ratio = bridge.absMw / maxAbsIntertie;
+      const ratio = bridge.absMw / scaleMaxMw;
       const bridgeLabelText = `${Array.from(bridge.intertieNames).join("/")} ${decimalFmt.format(bridge.absMw)} MW`;
       return {
         ...bridge,
@@ -475,7 +449,7 @@ export function buildIntertieBridgeLines(
         lineStyle: {
           width: 1.2 + ratio * 3.2,
           opacity: 0.46,
-          color: bridge.value >= 0 ? "rgba(234,88,12,0.55)" : "rgba(37,99,235,0.55)",
+          color: "#f47230",
           type: "solid" as const,
         },
         label: {
@@ -496,6 +470,7 @@ export function buildIntertieBridgeLines(
 export function buildIntertieFacilityLines(
   intertieFacilityMap: Map<string, IntertieFacility>,
   nodePointById: Map<string, { x: number; y: number }>,
+  scaleMaxMw: number,
 ) {
   return Array.from(intertieFacilityMap.values())
     .map((line) => {
@@ -504,10 +479,7 @@ export function buildIntertieFacilityLines(
       if (!from || !to) {
         return null;
       }
-      const maxAbsIntertieFacility = Math.max(...Array.from(intertieFacilityMap.values()).map((item) => item.absMw), 1);
-      const ratio = line.absMw / maxAbsIntertieFacility;
-      const strokeColor =
-        line.currentType === "dc" ? "rgba(192,38,211,0.82)" : "rgba(234,88,12,0.74)";
+      const ratio = line.absMw / scaleMaxMw;
       const labelText = `${Array.from(line.intertieNames).join("/")} ${decimalFmt.format(line.absMw)} MW`;
       return {
         ...line,
@@ -516,7 +488,7 @@ export function buildIntertieFacilityLines(
         lineStyle: {
           width: 1.5 + ratio * 3.2,
           opacity: 0.72,
-          color: strokeColor,
+          color: "#f47230",
           type: (line.currentType === "dc" ? "dashed" : "solid") as "dashed" | "solid",
         },
         label: {

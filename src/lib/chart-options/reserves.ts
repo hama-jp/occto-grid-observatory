@@ -1,171 +1,101 @@
-/**
- * ECharts option builders for reserve / demand charts.
- */
+/** 需給・予備率チャート */
 
-import { FLOW_AREA_COLORS } from "../constants";
-import { decimalFmt } from "../formatters";
-import { chartColors, emptyGraphic, responsiveGrid, timeXAxis } from "./shared";
+import type { AreaReserveSeries } from "../dashboard-types";
+import { formatSlotRange, SLOT_START_LABELS } from "../dashboard-computations";
+import { baseTooltip, chartTheme, formatMw, selectedSlotMark, slotTooltip, timeAxis, valueAxis } from "./shared";
 
-// ---------------------------------------------------------------------------
-// Reserve trend
-// ---------------------------------------------------------------------------
-
-export type ReserveAreaRow = {
-  area: string;
-  reserveRate: number[];
-};
-
-export function buildReserveTrendOption(
-  scopedSeries: ReserveAreaRow[],
-  slotLabels: string[],
-  isMobile: boolean,
-  selectedArea: string,
-  isDark = false,
-) {
-  const c = chartColors(isDark);
-  const hasData = scopedSeries.length > 0;
+export function buildAreaSupplyOption(series: AreaReserveSeries, publishedSlots: number, slot: number, isDark: boolean) {
+  const theme = chartTheme(isDark);
+  const mask = (values: number[]) => values.map((value, index) => (index < publishedSlots ? value : null));
   return {
-    tooltip: {
-      trigger: "axis",
-      valueFormatter: (value: number) => `${decimalFmt.format(value)} %`,
-    },
-    legend: { top: 8, type: "scroll", textStyle: { color: c.label } },
-    grid: responsiveGrid(isMobile),
-    xAxis: timeXAxis(slotLabels, isMobile),
-    yAxis: {
-      type: "value",
-      name: "予備率(%)",
-      nameLocation: "middle",
-      nameGap: isMobile ? 34 : 42,
-      nameTextStyle: { color: c.axisName, fontSize: isMobile ? 10 : 11 },
-      axisLabel: { formatter: (value: number) => decimalFmt.format(value) },
-    },
-    graphic: hasData ? undefined : emptyGraphic("予備率データが未取得です", isDark),
-    series: scopedSeries.map((item) => ({
-      name: item.area,
-      type: "line",
-      smooth: true,
-      symbol: "none",
-      lineStyle: {
-        width: selectedArea === "全エリア" ? 2.1 : 3,
-        color: FLOW_AREA_COLORS[item.area] ?? FLOW_AREA_COLORS.default,
-      },
-      data: item.reserveRate,
-    })),
-  };
-}
-
-// ---------------------------------------------------------------------------
-// Demand bar (current snapshot)
-// ---------------------------------------------------------------------------
-
-export type DemandRow = {
-  area: string;
-  demandMw: number;
-  supplyMw: number;
-  usageRate: number;
-};
-
-export function buildDemandCurrentOption(
-  rows: DemandRow[],
-  isMobile: boolean,
-  dateTimeLabel: string,
-  isDark = false,
-) {
-  const sorted = [...rows].sort((a, b) => b.demandMw - a.demandMw);
-  const hasData = sorted.length > 0;
-
-  return {
-    tooltip: {
-      trigger: "axis",
-      axisPointer: { type: "shadow" },
-      formatter: (params: Array<{ data: { row: DemandRow } }>) => {
-        const row = params[0]?.data?.row;
-        if (!row) return "";
-        return `${row.area}<br/>表示日時: ${dateTimeLabel}<br/>需要: ${decimalFmt.format(row.demandMw)} MW<br/>供給力: ${decimalFmt.format(row.supplyMw)} MW<br/>使用率: ${decimalFmt.format(row.usageRate)}%`;
-      },
-    },
-    grid: { top: 18, left: isMobile ? 56 : 74, right: 18, bottom: 30 },
-    xAxis: { type: "value", name: "MW" },
-    yAxis: { type: "category", inverse: true, data: sorted.map((r) => r.area) },
-    graphic: hasData ? undefined : emptyGraphic("需要データが未取得です", isDark),
+    animation: false,
+    tooltip: slotTooltip(isDark, formatMw),
+    grid: { top: 10, left: 4, right: 8, bottom: 2, containLabel: true },
+    xAxis: { ...timeAxis(isDark, true), boundaryGap: false },
+    yAxis: valueAxis(isDark, { min: 0, splitNumber: 2 }),
     series: [
       {
-        type: "bar",
-        barWidth: 14,
-        data: sorted.map((row) => ({
-          value: row.demandMw,
-          row,
-          itemStyle: {
-            color: FLOW_AREA_COLORS[row.area] ?? FLOW_AREA_COLORS.default,
-            borderRadius: [0, 6, 6, 0],
-          },
-        })),
-        label: {
-          show: true,
-          position: "right",
-          formatter: (params: { data: { row: DemandRow } }) =>
-            `${decimalFmt.format(params.data.row.demandMw)} MW`,
-          fontSize: 10,
-          color: chartColors(isDark).label,
-        },
+        name: "供給力",
+        type: "line",
+        symbol: "none",
+        color: theme.muted,
+        lineStyle: { width: 2 },
+        data: mask(series.supplyMw),
+      },
+      {
+        name: "需要",
+        type: "line",
+        symbol: "none",
+        color: theme.accent,
+        lineStyle: { width: 2 },
+        areaStyle: { opacity: 0.1 },
+        data: mask(series.demandMw),
+        markLine: selectedSlotMark(slot, isDark),
       },
     ],
   };
 }
 
-// ---------------------------------------------------------------------------
-// Reserve bar (current snapshot)
-// ---------------------------------------------------------------------------
+/** 色は状態を表すので、凡例で必ず区分名を添える */
+export const RESERVE_PIECES = [
+  { lt: 3, label: "3%未満", color: "#dc3c3d" },
+  { gte: 3, lt: 5, label: "3〜5%", color: "#f18a59" },
+  { gte: 5, lt: 8, label: "5〜8%", color: "#fbb315" },
+  { gte: 8, lt: 15, label: "8〜15%", light: "#9dc8f7", dark: "#1757ac" },
+  { gte: 15, label: "15%以上", light: "#e1eefc", dark: "#1c2a3d" },
+] as const;
 
-export type ReserveRow = DemandRow & {
-  reserveMw: number;
-  reserveRate: number;
-};
+export function reservePieceColor(piece: (typeof RESERVE_PIECES)[number], isDark: boolean): string {
+  return "color" in piece ? piece.color : isDark ? piece.dark : piece.light;
+}
 
-export function buildReserveCurrentOption(
-  rows: ReserveRow[],
-  isMobile: boolean,
-  dateTimeLabel: string,
-  isDark = false,
+export function buildReserveHeatmapOption(
+  rows: AreaReserveSeries[],
+  metric: "block" | "area",
+  publishedSlots: number,
+  slot: number,
+  isDark: boolean,
 ) {
-  const sorted = [...rows].sort((a, b) => a.reserveRate - b.reserveRate);
-  const hasData = sorted.length > 0;
-
+  const theme = chartTheme(isDark);
+  const label = metric === "block" ? "広域予備率" : "エリア予備率";
+  const data = rows.flatMap((row, rowIndex) =>
+    (metric === "block" ? row.blockReserveRate : row.reserveRate)
+      .slice(0, publishedSlots)
+      .map((value, index) => [index, rowIndex, value]),
+  );
   return {
+    animation: false,
     tooltip: {
-      trigger: "axis",
-      axisPointer: { type: "shadow" },
-      formatter: (params: Array<{ data: { row: ReserveRow } }>) => {
-        const row = params[0]?.data?.row;
-        if (!row) return "";
-        return `${row.area}<br/>表示日時: ${dateTimeLabel}<br/>予備力: ${decimalFmt.format(row.reserveMw)} MW<br/>予備率: ${decimalFmt.format(row.reserveRate)}%`;
-      },
+      ...baseTooltip(isDark),
+      formatter: ({ data: [index, row, value] }: { data: [number, number, number] }) =>
+        `${rows[row]?.area}　${formatSlotRange(index)}<br/>${label} <b>${value.toFixed(1)}%</b>`,
     },
-    grid: { top: 18, left: isMobile ? 56 : 74, right: 18, bottom: 30 },
-    xAxis: { type: "value", name: "%" },
-    yAxis: { type: "category", inverse: true, data: sorted.map((r) => r.area) },
-    graphic: hasData ? undefined : emptyGraphic("予備率データが未取得です", isDark),
+    grid: { top: 4, left: 4, right: 8, bottom: 4, containLabel: true },
+    xAxis: { ...timeAxis(isDark), data: SLOT_START_LABELS },
+    yAxis: {
+      type: "category",
+      inverse: true,
+      data: rows.map((row) => row.area),
+      axisLine: { show: false },
+      axisTick: { show: false },
+      axisLabel: { color: theme.ink, fontSize: 12 },
+    },
+    visualMap: {
+      show: false,
+      type: "piecewise",
+      dimension: 2,
+      pieces: RESERVE_PIECES.map((piece) => ({
+        ...("lt" in piece ? { lt: piece.lt } : {}),
+        ...("gte" in piece ? { gte: piece.gte } : {}),
+        color: reservePieceColor(piece, isDark),
+      })),
+    },
     series: [
       {
-        type: "bar",
-        barWidth: 14,
-        data: sorted.map((row) => ({
-          value: row.reserveRate,
-          row,
-          itemStyle: {
-            color: FLOW_AREA_COLORS[row.area] ?? FLOW_AREA_COLORS.default,
-            borderRadius: [0, 6, 6, 0],
-          },
-        })),
-        label: {
-          show: true,
-          position: "right",
-          formatter: (params: { data: { row: ReserveRow } }) =>
-            `${decimalFmt.format(params.data.row.reserveMw)} MW (${decimalFmt.format(params.data.row.reserveRate)}%)`,
-          fontSize: 10,
-          color: chartColors(isDark).label,
-        },
+        type: "heatmap",
+        data,
+        itemStyle: { borderColor: theme.surface, borderWidth: 1 },
+        markLine: selectedSlotMark(slot, isDark),
       },
     ],
   };

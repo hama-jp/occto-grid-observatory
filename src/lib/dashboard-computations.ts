@@ -1,716 +1,334 @@
-import type {
-  DashboardData,
-  InterAreaFlow,
-  IntertieSeries,
-  PlantSummary,
-  TopUnit,
-  UnitSeries,
-  AreaReserveSeries,
-} from "@/lib/dashboard-types";
-import type { BarListItem } from "@/components/ui/dashboard-ui";
-import type { ShareSegment } from "@/lib/formatters";
+/**
+ * 画面表示用の計算をまとめたモジュール。
+ *
+ * 方針:
+ * - 「値がない」と「0」を区別する。算出できない値は 0 ではなく null を返す。
+ * - 時刻は 30 分コマの index で統一し、表示は「17:00–17:30」の範囲で行う。
+ * - 日量は必ず 30 分値の合計と一致させる。
+ */
+
+import type { AreaReserveSeries, DashboardData, UnitSeries } from "@/lib/dashboard-types";
 import {
-  numberFmt,
-  decimalFmt,
-  manKwFmt,
-  normalizeSourceName,
-  formatCompactEnergy,
-  roundTo,
-  clamp,
-  compareAreaOrder,
-  buildTopShareSegments,
-} from "@/lib/formatters";
-import {
-  SOURCE_COLORS,
-  SOURCE_COLOR_MAP,
-  FLOW_AREA_COLORS,
+  AREA_DISPLAY_ORDER,
+  INTERTIE_DEFINITIONS,
+  INTERTIE_FENCE_NAMES,
+  SOURCE_STYLES,
+  type IntertieDefinition,
 } from "@/lib/constants";
+import { compareAreaOrder } from "@/lib/formatters";
+
+export const ALL_AREAS = "全エリア";
+export const SLOT_COUNT = 48;
+
+const sum = (values: number[]): number => values.reduce((total, value) => total + value, 0);
 
 // ---------------------------------------------------------------------------
-// Types
+// 時刻
 // ---------------------------------------------------------------------------
 
-export type InterAreaFlowTextRow = {
-  sourceArea: string;
-  targetArea: string;
-  upMw: number;
-  downMw: number;
-  magnitudeMw: number;
-  intertieNames: string[];
-};
+function minutesToLabel(minutes: number): string {
+  return `${String(Math.floor(minutes / 60)).padStart(2, "0")}:${String(minutes % 60).padStart(2, "0")}`;
+}
 
-export type ReserveCurrentRow = {
-  area: string;
-  demandMw: number;
-  supplyMw: number;
-  reserveMw: number;
-  reserveRate: number;
-  usageRate: number;
-  blockReserveRate: number;
-};
+/** 各コマの開始時刻（00:00, 00:30, …）。全チャート共通の横軸。 */
+export const SLOT_START_LABELS = Array.from({ length: SLOT_COUNT }, (_, index) => minutesToLabel(index * 30));
 
-export type PlantSummaryRow = {
-  area: string;
-  plantName: string;
-  sourceType: string;
-  dailyKwh: number;
-  maxOutputManKw: number;
-  summedUnitMaxOutputManKw?: number;
-};
-
-export type DashboardHighlights = {
-  totalGenerationKwh: number;
-  totalDemandMw: number;
-  topSource: { source: string; totalKwh: number } | undefined;
-  topSourceShare: number;
-  lowestReserveArea: ReserveCurrentRow | null;
-  peakDemandArea: ReserveCurrentRow | null;
-  hottestIntertie: InterAreaFlowTextRow | null;
-  strongestImportValue: string;
-  strongestImportDetail: string;
-  strongestExportValue: string;
-  strongestExportDetail: string;
-  largestUnit: TopUnit | null;
-  topPlant: PlantSummaryRow | null;
-  areaShareSegments: ShareSegment[];
-  sourceShareSegments: ShareSegment[];
-  reserveWatchItems: BarListItem[];
-  demandLeaderItems: BarListItem[];
-  intertieWatchItems: BarListItem[];
-  unitLeaderItems: BarListItem[];
-  plantLeaderItems: BarListItem[];
-};
-
-export type AreaSupplyCard = {
-  area: string;
-  totalKwh: number;
-  sharePercent: number;
-  topSource: string;
-  topSourceShare: number;
-  sourceMix: ShareSegment[];
-  netIntertieMw: number;
-  peer: { counterpart: string; signedMw: number; magnitudeMw: number } | undefined;
-  primaryPlant: PlantSummaryRow | undefined;
-  peakAbsMw: number;
-  demandMw: number;
-  supplyMw: number;
-  reserveMw: number;
-  reserveRate: number;
-  /** 48-slot half-hourly time series for sparkline */
-  demandSeries: number[];
-  supplySeries: number[];
-  reserveSeries: number[];
-};
-
-// ---------------------------------------------------------------------------
-// buildAllPlantSummaries
-// ---------------------------------------------------------------------------
-
-export function buildAllPlantSummaries(params: {
-  plantSummaries: PlantSummary[] | undefined;
-  topUnits: TopUnit[];
-}): PlantSummaryRow[] {
-  const { plantSummaries, topUnits } = params;
-
-  if (plantSummaries && plantSummaries.length > 0) {
-    return [...plantSummaries].sort((a, b) => b.dailyKwh - a.dailyKwh);
-  }
-
-  const fallback = new Map<
-    string,
-    {
-      area: string;
-      plantName: string;
-      sourceType: string;
-      dailyKwh: number;
-      maxOutputManKw: number;
-      summedUnitMaxOutputManKw: number;
-    }
-  >();
-  topUnits.forEach((unit) => {
-    const key = `${unit.area}::${unit.plantName}`;
-    const current = fallback.get(key) ?? {
-      area: unit.area,
-      plantName: unit.plantName,
-      sourceType: unit.sourceType,
-      dailyKwh: 0,
-      maxOutputManKw: 0,
-      summedUnitMaxOutputManKw: 0,
-    };
-    current.dailyKwh += unit.dailyKwh;
-    current.summedUnitMaxOutputManKw += unit.maxOutputManKw ?? 0;
-    current.maxOutputManKw = current.summedUnitMaxOutputManKw;
-    if (!current.sourceType && unit.sourceType) {
-      current.sourceType = unit.sourceType;
-    }
-    fallback.set(key, current);
-  });
-
-  return Array.from(fallback.values()).sort((a, b) => b.dailyKwh - a.dailyKwh);
+/** コマの範囲表示（例: 17:00–17:30） */
+export function formatSlotRange(slot: number): string {
+  return `${minutesToLabel(slot * 30)}–${minutesToLabel(slot * 30 + 30)}`;
 }
 
 // ---------------------------------------------------------------------------
-// buildInterAreaFlowTextRows
+// 正規化
 // ---------------------------------------------------------------------------
 
-export function buildInterAreaFlowTextRows(params: {
-  selectedArea: string;
-  isMobileViewport: boolean;
-  filteredIntertieSeries: IntertieSeries[];
-  clampedNetworkFlowSlotIndex: number;
-  interAreaFlows: InterAreaFlow[] | undefined;
-}): InterAreaFlowTextRow[] {
-  const { selectedArea, isMobileViewport, filteredIntertieSeries, clampedNetworkFlowSlotIndex, interAreaFlows } = params;
-
-  const rowLimit = selectedArea === "全エリア" ? (isMobileViewport ? 10 : 14) : (isMobileViewport ? 16 : 22);
-  const scopedInterties = filteredIntertieSeries.filter((row) =>
-    selectedArea === "全エリア" ? true : row.sourceArea === selectedArea || row.targetArea === selectedArea,
-  );
-  const pairMap = new Map<
-    string,
-    {
-      sourceArea: string;
-      targetArea: string;
-      upMw: number;
-      downMw: number;
-      intertieNames: Set<string>;
-    }
-  >();
-
-  scopedInterties.forEach((row) => {
-    const key = `${row.sourceArea}::${row.targetArea}`;
-    const slotMw = row.values[clampedNetworkFlowSlotIndex] ?? row.avgMw ?? 0;
-    const current = pairMap.get(key) ?? {
-      sourceArea: row.sourceArea,
-      targetArea: row.targetArea,
-      upMw: 0,
-      downMw: 0,
-      intertieNames: new Set<string>(),
-    };
-    if (slotMw >= 0) {
-      current.upMw += slotMw;
-    } else {
-      current.downMw += Math.abs(slotMw);
-    }
-    current.intertieNames.add(row.intertieName);
-    pairMap.set(key, current);
-  });
-
-  const rows = Array.from(pairMap.values()).map((row) => ({
-    sourceArea: row.sourceArea,
-    targetArea: row.targetArea,
-    upMw: roundTo(row.upMw, 1),
-    downMw: roundTo(row.downMw, 1),
-    magnitudeMw: roundTo(row.upMw + row.downMw, 1),
-    intertieNames: Array.from(row.intertieNames),
-  }));
-
-  if (rows.length > 0) {
-    return rows.sort((a, b) => b.magnitudeMw - a.magnitudeMw).slice(0, rowLimit);
-  }
-
-  return (interAreaFlows ?? [])
-    .filter((row) => row.sourceArea !== "不明" && row.targetArea !== "不明")
-    .filter((row) =>
-      selectedArea === "全エリア" ? true : row.sourceArea === selectedArea || row.targetArea === selectedArea,
-    )
-    .map((row) => ({
-      sourceArea: row.sourceArea,
-      targetArea: row.targetArea,
-      upMw: roundTo(Math.max(row.avgMw, 0), 1),
-      downMw: roundTo(Math.max(-row.avgMw, 0), 1),
-      magnitudeMw: roundTo(row.avgAbsMw, 1),
-      intertieNames: row.intertieNames,
-    }))
-    .sort((a, b) => b.magnitudeMw - a.magnitudeMw)
-    .slice(0, rowLimit);
-}
-
-// ---------------------------------------------------------------------------
-// buildDashboardHighlights
-// ---------------------------------------------------------------------------
-
-export function buildDashboardHighlights(params: {
+export type NormalizedDashboard = {
   data: DashboardData;
-  reserveCurrentRows: ReserveCurrentRow[];
-  filteredIntertieSeries: IntertieSeries[];
-  clampedNetworkFlowSlotIndex: number;
-  interAreaFlowTextRows: InterAreaFlowTextRow[];
-  allPlantSummaries: PlantSummaryRow[];
-  sourceColorByName: Map<string, string>;
-}): DashboardHighlights {
-  const {
-    data,
-    reserveCurrentRows,
-    filteredIntertieSeries,
-    clampedNetworkFlowSlotIndex,
-    interAreaFlowTextRows,
-    allPlantSummaries,
-    sourceColorByName,
-  } = params;
+  /** 公表日量が 30 分値の合計と合わず、合計で置き換えたユニット */
+  correctedUnits: string[];
+  /** データが公表されている末尾のコマ数（当日分の途中経過では 48 未満） */
+  generationSlots: number;
+  flowSlots: number;
+  intertieSlots: number;
+  reserveSlots: number;
+};
 
-  const totalGenerationKwh = data.generation.areaTotals.reduce((sum, item) => sum + item.totalKwh, 0);
-  const totalDemandMw = reserveCurrentRows.reduce((sum, row) => sum + row.demandMw, 0);
-  const topSource = data.generation.sourceTotals[0];
-  const topSourceShare = topSource && totalGenerationKwh > 0 ? (topSource.totalKwh / totalGenerationKwh) * 100 : 0;
-  const lowestReserveArea = reserveCurrentRows[0] ?? null;
-  const demandLeadersRaw = [...reserveCurrentRows].sort((a, b) => b.demandMw - a.demandMw);
-  const peakDemandArea = demandLeadersRaw[0] ?? null;
+/** 末尾に全系統ゼロが続くコマは「未公表」とみなし、公表済みコマ数を返す。 */
+export function countPublishedSlots(seriesList: number[][]): number {
+  for (let slot = SLOT_COUNT - 1; slot >= 0; slot -= 1) {
+    if (seriesList.some((series) => (series[slot] ?? 0) !== 0)) {
+      return slot + 1;
+    }
+  }
+  return 0;
+}
 
-  const netIntertieByArea = new Map<string, number>();
-  filteredIntertieSeries.forEach((row) => {
-    const value = row.values[clampedNetworkFlowSlotIndex] ?? row.avgMw ?? 0;
-    netIntertieByArea.set(row.sourceArea, (netIntertieByArea.get(row.sourceArea) ?? 0) - value);
-    netIntertieByArea.set(row.targetArea, (netIntertieByArea.get(row.targetArea) ?? 0) + value);
+export function normalizeDashboard(raw: DashboardData): NormalizedDashboard {
+  const correctedUnits: string[] = [];
+  const unitSeries = (raw.generation.unitSeries ?? []).map((unit) => {
+    if (unit.values.length === 0) return unit;
+    const slotTotal = sum(unit.values);
+    if (Math.abs(slotTotal - unit.dailyKwh) <= Math.max(100, slotTotal * 0.005)) return unit;
+    correctedUnits.push(buildUnitLabel(unit.plantName, unit.unitName));
+    return { ...unit, dailyKwh: slotTotal };
   });
 
-  const netIntertieRows = Array.from(netIntertieByArea.entries()).map(([area, mw]) => ({ area, mw }));
-  const strongestImportArea =
-    netIntertieRows.filter((item) => item.mw > 0).sort((a, b) => b.mw - a.mw)[0] ?? null;
-  const strongestExportArea =
-    netIntertieRows.filter((item) => item.mw < 0).sort((a, b) => a.mw - b.mw)[0] ?? null;
+  const totalsOf = (points: Array<{ values: Record<string, number> }>): Array<[string, number]> => {
+    const totals = new Map<string, number>();
+    points.forEach((point) =>
+      Object.entries(point.values).forEach(([key, value]) => totals.set(key, (totals.get(key) ?? 0) + value)),
+    );
+    return Array.from(totals.entries()).sort((a, b) => b[1] - a[1]);
+  };
 
-  const hottestIntertie = interAreaFlowTextRows[0] ?? null;
-  const largestUnit =
-    [...data.generation.topUnits].sort(
-      (a, b) => b.dailyKwh - a.dailyKwh || b.maxOutputManKw - a.maxOutputManKw,
-    )[0] ?? null;
-  const topPlant = allPlantSummaries[0] ?? null;
-  const strongestImportValue = strongestImportArea?.area ?? "-";
-  const strongestImportDetail = strongestImportArea
-    ? `${decimalFmt.format(strongestImportArea.mw)} MW`
-    : "データなし";
-  const strongestExportValue = strongestExportArea?.area ?? "-";
-  const strongestExportDetail = strongestExportArea
-    ? `${decimalFmt.format(Math.abs(strongestExportArea.mw))} MW`
-    : "データなし";
-  const areaShareSegments = buildTopShareSegments(
-    data.generation.areaTotals,
-    totalGenerationKwh,
-    5,
-    (item) => item.area,
-    (item) => item.totalKwh,
-    (item) => FLOW_AREA_COLORS[item.area] ?? FLOW_AREA_COLORS.default,
-  );
-  const sourceShareSegments = buildTopShareSegments(
-    data.generation.sourceTotals,
-    totalGenerationKwh,
-    5,
-    (item) => normalizeSourceName(item.source),
-    (item) => item.totalKwh,
-    (item, idx) => sourceColorByName.get(item.source) ?? SOURCE_COLORS[idx % SOURCE_COLORS.length],
-  );
-  const reserveWatchItems: BarListItem[] = reserveCurrentRows.slice(0, 4).map((row) => ({
-    label: row.area,
-    valueLabel: `${decimalFmt.format(row.reserveRate)}%`,
-    percent: clamp((row.reserveRate / 20) * 100, 0, 100),
-    color: FLOW_AREA_COLORS[row.area] ?? FLOW_AREA_COLORS.default,
-    note: `予備力 ${decimalFmt.format(row.reserveMw)} MW`,
-  }));
-  const maxDemandMw = Math.max(...demandLeadersRaw.map((row) => row.demandMw), 1);
-  const demandLeaderItems: BarListItem[] = demandLeadersRaw.slice(0, 4).map((row) => ({
-    label: row.area,
-    valueLabel: `${decimalFmt.format(row.demandMw)} MW`,
-    percent: clamp((row.demandMw / maxDemandMw) * 100, 0, 100),
-    color: FLOW_AREA_COLORS[row.area] ?? FLOW_AREA_COLORS.default,
-    note: `全国需要比 ${totalDemandMw > 0 ? decimalFmt.format((row.demandMw / totalDemandMw) * 100) : "0"}%`,
-  }));
-  const maxIntertieMw = Math.max(...interAreaFlowTextRows.map((row) => row.magnitudeMw), 1);
-  const intertieWatchItems: BarListItem[] = interAreaFlowTextRows.slice(0, 4).map((row) => ({
-    label: `${row.sourceArea} ⇄ ${row.targetArea}`,
-    valueLabel: `${decimalFmt.format(row.magnitudeMw)} MW`,
-    percent: clamp((row.magnitudeMw / maxIntertieMw) * 100, 0, 100),
-    color:
-      FLOW_AREA_COLORS[row.upMw >= row.downMw ? row.sourceArea : row.targetArea] ?? FLOW_AREA_COLORS.default,
-    note: row.intertieNames.join(" / "),
-  }));
-  const unitLeadersRaw = [...data.generation.topUnits]
-    .sort((a, b) => b.dailyKwh - a.dailyKwh || b.maxOutputManKw - a.maxOutputManKw)
-    .slice(0, 3);
-  const maxUnitKwh = Math.max(...unitLeadersRaw.map((item) => item.dailyKwh), 1);
-  const unitLeaderItems: BarListItem[] = unitLeadersRaw.map((item) => ({
-    label: buildUnitLabel(item.plantName, item.unitName),
-    valueLabel: `${numberFmt.format(item.dailyKwh)} kWh`,
-    percent: clamp((item.dailyKwh / maxUnitKwh) * 100, 0, 100),
-    color: FLOW_AREA_COLORS[item.area] ?? FLOW_AREA_COLORS.default,
-    note: `${item.area}｜最大 ${manKwFmt.format(item.maxOutputManKw)} 万kW`,
-  }));
-  const plantLeadersRaw = allPlantSummaries.slice(0, 3);
-  const maxPlantEnergy = Math.max(...plantLeadersRaw.map((item) => item.dailyKwh), 1);
-  const plantLeaderItems: BarListItem[] = plantLeadersRaw.map((item) => ({
-    label: item.plantName,
-    valueLabel: formatCompactEnergy(item.dailyKwh),
-    percent: clamp((item.dailyKwh / maxPlantEnergy) * 100, 0, 100),
-    color: FLOW_AREA_COLORS[item.area] ?? FLOW_AREA_COLORS.default,
-    note: item.area,
-  }));
+  const data: DashboardData = {
+    ...raw,
+    generation: {
+      ...raw.generation,
+      unitSeries: unitSeries.sort((a, b) => b.dailyKwh - a.dailyKwh),
+      areaTotals: totalsOf(raw.generation.hourlyTotalByArea).map(([area, totalKwh]) => ({ area, totalKwh })),
+      sourceTotals: totalsOf(raw.generation.hourlyBySource).map(([source, totalKwh]) => ({ source, totalKwh })),
+      plantSummaries: raw.generation.plantSummaries?.map((plant) =>
+        plant.values?.length ? { ...plant, dailyKwh: sum(plant.values) } : plant,
+      ),
+    },
+  };
 
   return {
-    totalGenerationKwh,
-    totalDemandMw,
-    topSource,
-    topSourceShare,
-    lowestReserveArea,
-    peakDemandArea,
-    hottestIntertie,
-    strongestImportValue,
-    strongestImportDetail,
-    strongestExportValue,
-    strongestExportDetail,
-    largestUnit,
-    topPlant,
-    areaShareSegments,
-    sourceShareSegments,
-    reserveWatchItems,
-    demandLeaderItems,
-    intertieWatchItems,
-    unitLeaderItems,
-    plantLeaderItems,
+    data,
+    correctedUnits,
+    generationSlots: countPublishedSlots(
+      [raw.generation.hourlyTotalByArea.map((point) => sum(Object.values(point.values)))],
+    ),
+    flowSlots: countPublishedSlots(raw.flows.lineSeries.map((line) => line.values)),
+    intertieSlots: countPublishedSlots((raw.flows.intertieSeries ?? []).map((line) => line.values)),
+    reserveSlots: countPublishedSlots((raw.reserves?.areaSeries ?? []).map((row) => row.demandMw)),
   };
 }
 
 // ---------------------------------------------------------------------------
-// buildAreaSupplyCards
+// 連系線
 // ---------------------------------------------------------------------------
 
-export function buildAreaSupplyCards(params: {
-  data: DashboardData;
-  filteredIntertieSeries: IntertieSeries[];
-  clampedNetworkFlowSlotIndex: number;
-  allPlantSummaries: PlantSummaryRow[];
-  reserveAreaMap: Map<string, AreaReserveSeries>;
-  selectedArea: string;
-  sourceColorByName: Map<string, string>;
-  sourceTotalsByArea: Record<string, Array<{ source: string; totalKwh: number }>>;
-}): AreaSupplyCard[] {
-  const {
-    data,
-    filteredIntertieSeries,
-    clampedNetworkFlowSlotIndex,
-    allPlantSummaries,
-    reserveAreaMap,
-    selectedArea,
-    sourceColorByName,
-    sourceTotalsByArea,
-  } = params;
+export type IntertieStatus =
+  | "ok"
+  /** その日のデータが取得できていない */
+  | "missing"
+  /** 公表値が終日 0。停止なのか計測対象外なのかは公開データから区別できない */
+  | "allZero";
 
-  const totalGenerationKwh = data.generation.areaTotals.reduce((sum, item) => sum + item.totalKwh, 0);
-  const areaFlowSummaryMap = new Map(data.flows.areaSummaries.map((item) => [item.area, item]));
-  const netIntertieByArea = new Map<string, number>();
-  const strongestPeerByArea = new Map<
-    string,
-    {
-      counterpart: string;
-      signedMw: number;
-      magnitudeMw: number;
+export type IntertieLine = IntertieDefinition & {
+  status: IntertieStatus;
+  /** 正: sourceArea → targetArea。未公表コマは null */
+  values: Array<number | null>;
+  /** 30 分平均ベースの当日最大（絶対値） */
+  peakAbsMw: number | null;
+};
+
+export type IntertieFence = { name: string; values: Array<number | null> };
+
+export type IntertieModel = { lines: IntertieLine[]; fences: IntertieFence[]; missingNames: string[] };
+
+export function buildIntertieModel({ data, intertieSlots }: NormalizedDashboard): IntertieModel {
+  const byName = new Map((data.flows.intertieSeries ?? []).map((row) => [row.intertieName, row]));
+  const mask = (values: number[]) =>
+    Array.from({ length: SLOT_COUNT }, (_, slot) => (slot < intertieSlots ? (values[slot] ?? null) : null));
+
+  const lines = INTERTIE_DEFINITIONS.map((definition): IntertieLine => {
+    const row = byName.get(definition.name);
+    if (!row) return { ...definition, status: "missing", values: mask([]).fill(null), peakAbsMw: null };
+    if (row.values.every((value) => value === 0)) {
+      return { ...definition, status: "allZero", values: mask([]).fill(null), peakAbsMw: null };
     }
-  >();
-
-  filteredIntertieSeries.forEach((row) => {
-    const value = row.values[clampedNetworkFlowSlotIndex] ?? row.avgMw ?? 0;
-    netIntertieByArea.set(row.sourceArea, (netIntertieByArea.get(row.sourceArea) ?? 0) - value);
-    netIntertieByArea.set(row.targetArea, (netIntertieByArea.get(row.targetArea) ?? 0) + value);
-
-    const sourceMagnitude = Math.abs(value);
-    const sourceExisting = strongestPeerByArea.get(row.sourceArea);
-    if (!sourceExisting || sourceMagnitude > sourceExisting.magnitudeMw) {
-      strongestPeerByArea.set(row.sourceArea, {
-        counterpart: row.targetArea,
-        signedMw: -value,
-        magnitudeMw: sourceMagnitude,
-      });
-    }
-
-    const targetMagnitude = Math.abs(value);
-    const targetExisting = strongestPeerByArea.get(row.targetArea);
-    if (!targetExisting || targetMagnitude > targetExisting.magnitudeMw) {
-      strongestPeerByArea.set(row.targetArea, {
-        counterpart: row.sourceArea,
-        signedMw: value,
-        magnitudeMw: targetMagnitude,
-      });
-    }
-  });
-
-  const primaryPlantByArea = new Map<string, PlantSummaryRow>();
-  allPlantSummaries.forEach((plant) => {
-    if (!primaryPlantByArea.has(plant.area)) {
-      primaryPlantByArea.set(plant.area, plant);
-    }
-  });
-
-  const areaTotalMap = new Map(data.generation.areaTotals.map((item) => [item.area, item]));
-  const allAreaNames = new Set<string>();
-  data.generation.areaTotals.forEach((item) => allAreaNames.add(item.area));
-  data.flows.areaSummaries.forEach((item) => allAreaNames.add(item.area));
-
-  const rows = Array.from(allAreaNames).map((areaName) => {
-    const item = areaTotalMap.get(areaName);
-    const areaKwh = item?.totalKwh ?? 0;
-    const sourceMix = buildTopShareSegments(
-      sourceTotalsByArea[areaName] ?? [],
-      areaKwh,
-      4,
-      (source) => normalizeSourceName(source.source),
-      (source) => source.totalKwh,
-      (source, idx) => sourceColorByName.get(source.source) ?? SOURCE_COLORS[idx % SOURCE_COLORS.length],
-    );
-    const topSource = sourceTotalsByArea[areaName]?.[0];
-    const netIntertieMw = netIntertieByArea.get(areaName) ?? 0;
-    const flowSummary = areaFlowSummaryMap.get(areaName);
-    const peer = strongestPeerByArea.get(areaName);
-    const primaryPlant = primaryPlantByArea.get(areaName);
-    const reserve = reserveAreaMap.get(areaName);
     return {
-      area: areaName,
-      totalKwh: areaKwh,
-      sharePercent: totalGenerationKwh > 0 ? (areaKwh / totalGenerationKwh) * 100 : 0,
-      topSource: topSource?.source ?? "不明",
-      topSourceShare:
-        topSource && areaKwh > 0 ? (topSource.totalKwh / areaKwh) * 100 : 0,
-      sourceMix,
-      netIntertieMw,
-      peer,
-      primaryPlant,
-      peakAbsMw: flowSummary?.peakAbsMw ?? 0,
-      demandMw: reserve?.demandMw[clampedNetworkFlowSlotIndex] ?? 0,
-      supplyMw: reserve?.supplyMw[clampedNetworkFlowSlotIndex] ?? 0,
-      reserveMw: reserve?.reserveMw[clampedNetworkFlowSlotIndex] ?? 0,
-      reserveRate: reserve?.reserveRate[clampedNetworkFlowSlotIndex] ?? 0,
-      demandSeries: reserve?.demandMw ?? [],
-      supplySeries: reserve?.supplyMw ?? [],
-      reserveSeries: reserve?.reserveMw ?? [],
+      ...definition,
+      status: "ok",
+      values: mask(row.values),
+      peakAbsMw: Math.max(...row.values.map(Math.abs)),
     };
   });
+  const fences = INTERTIE_FENCE_NAMES.flatMap((name) => {
+    const row = byName.get(name);
+    return row ? [{ name, values: mask(row.values) }] : [];
+  });
+  const missingNames = [
+    ...lines.filter((line) => line.status === "missing").map((line) => line.shortName),
+    ...INTERTIE_FENCE_NAMES.filter((name) => !byName.has(name)),
+  ];
+  return { lines, fences, missingNames };
+}
 
-  const filteredRows =
-    selectedArea === "全エリア" ? rows : rows.filter((item) => item.area === selectedArea);
+/** 符号付きの値を「どこからどこへ何MW」に直す */
+export function describeFlow(line: IntertieDefinition, valueMw: number): { from: string; to: string; absMw: number } {
+  return valueMw >= 0
+    ? { from: line.sourceArea, to: line.targetArea, absMw: valueMw }
+    : { from: line.targetArea, to: line.sourceArea, absMw: -valueMw };
+}
 
-  return filteredRows.sort((a, b) => compareAreaOrder(a.area, b.area));
+export type NetImport = { valueMw: number; reason: null } | { valueMw: null; reason: string };
+
+/** エリアの連系線純受電。関係する線が 1 本でも欠けていれば合計せず、理由を返す。 */
+export function computeNetImport(lines: IntertieLine[], area: string, slot: number): NetImport {
+  const related = lines.filter((line) => line.sourceArea === area || line.targetArea === area);
+  if (related.length === 0) return { valueMw: null, reason: "連系線なし" };
+  if (related.some((line) => line.status === "missing")) return { valueMw: null, reason: "連系線データ欠測" };
+  if (related.some((line) => line.status === "allZero")) return { valueMw: null, reason: "一部の線が公表値0" };
+  let total = 0;
+  for (const line of related) {
+    const value = line.values[slot];
+    if (value == null) return { valueMw: null, reason: "未公表" };
+    total += line.targetArea === area ? value : -value;
+  }
+  return { valueMw: total, reason: null };
 }
 
 // ---------------------------------------------------------------------------
-// Generator status cards
+// 需給
 // ---------------------------------------------------------------------------
 
-export type GeneratorStatusItem = {
-  plantName: string;
-  sourceType: string;
-  dailyKwh: number;
-  maxOutputManKw: number;
-  sharePercent: number;
-  /** Capacity utilisation 0–100 (dailyKwh vs theoretical max based on 24h) */
-  utilizationPercent: number;
-  color: string;
-};
-
-export type GeneratorTimeSeriesItem = {
-  name: string;
-  color: string;
-  data: number[];
-};
-
-export type UnitListItem = {
-  label: string;
-  sourceType: string;
-  dailyKwh: number;
-  color: string;
-};
-
-export type GeneratorStatusCard = {
+export type AreaSnapshot = {
   area: string;
-  areaColor: string;
-  totalKwh: number;
-  generators: GeneratorStatusItem[];
-  /** Per-unit list for display */
-  units: UnitListItem[];
-  /** Time-series for line chart (per-unit or per-source fallback) */
-  timeSeries: GeneratorTimeSeriesItem[];
-  /** Whether time-series is per-unit (true) or per-source fallback (false) */
-  isPlantLevel: boolean;
+  demandMw: number | null;
+  supplyMw: number | null;
+  areaReserveRate: number | null;
+  blockReserveRate: number | null;
+  generationMw: number | null;
+  /** 公開対象ユニット出力 ÷ 需要（%） */
+  generationToDemand: number | null;
+  netImport: NetImport;
 };
 
-export type GeneratorTreemapItem = {
-  area: string;
-  plantName: string;
-  sourceType: string;
-  dailyKwh: number;
-  color: string;
+export type DashboardModel = NormalizedDashboard & {
+  interties: IntertieModel;
+  areas: string[];
+  reserveByArea: Map<string, AreaReserveSeries>;
+  /** 全国需要が最大のコマ */
+  peakDemandSlot: number;
 };
 
-/** Deterministic palette for differentiating units within the same source type */
-const UNIT_HUE_OFFSETS = [0, 30, -30, 55, -55, 15, -15, 40, -40, 70];
-
-function unitColor(baseColor: string, unitIndex: number): string {
-  // Shift lightness/saturation slightly so units of the same source type are distinguishable
-  const offset = UNIT_HUE_OFFSETS[unitIndex % UNIT_HUE_OFFSETS.length];
-  // Simple approach: adjust hex brightness
-  const r = parseInt(baseColor.slice(1, 3), 16);
-  const g = parseInt(baseColor.slice(3, 5), 16);
-  const b = parseInt(baseColor.slice(5, 7), 16);
-  const clampByte = (v: number) => Math.max(0, Math.min(255, Math.round(v)));
-  const nr = clampByte(r + offset);
-  const ng = clampByte(g + offset * 0.7);
-  const nb = clampByte(b + offset * 0.5);
-  return `#${nr.toString(16).padStart(2, "0")}${ng.toString(16).padStart(2, "0")}${nb.toString(16).padStart(2, "0")}`;
+export function buildDashboardModel(raw: DashboardData): DashboardModel {
+  const normalized = normalizeDashboard(raw);
+  const reserveSeries = normalized.data.reserves?.areaSeries ?? [];
+  const areas = new Set<string>(AREA_DISPLAY_ORDER);
+  normalized.data.generation.areaTotals.forEach((row) => areas.add(row.area));
+  const model = {
+    ...normalized,
+    interties: buildIntertieModel(normalized),
+    areas: Array.from(areas).sort(compareAreaOrder),
+    reserveByArea: new Map(reserveSeries.map((row) => [row.area, row])),
+    peakDemandSlot: 34,
+  };
+  const demand = buildDemandSeries(model, ALL_AREAS);
+  const peak = Math.max(...demand.map((value) => value ?? 0));
+  if (peak > 0) model.peakDemandSlot = demand.indexOf(peak);
+  return model;
 }
 
-/** Build a unit-level label like "坂出発電所 1号機". */
+/** 需要の推移（MW）。全国はエリア値がすべて揃うコマだけ合計する。 */
+export function buildDemandSeries(
+  model: Pick<DashboardModel, "reserveByArea" | "reserveSlots">,
+  area: string,
+): Array<number | null> {
+  const rows = area === ALL_AREAS
+    ? Array.from(model.reserveByArea.values())
+    : [model.reserveByArea.get(area)].filter((row) => row !== undefined);
+  return Array.from({ length: SLOT_COUNT }, (_, slot) => {
+    if (rows.length === 0 || slot >= model.reserveSlots) return null;
+    const values = rows.map((row) => row.demandMw[slot]);
+    return values.every((value) => value !== undefined) ? sum(values) : null;
+  });
+}
+
+export function sourceLabel(source: string): string {
+  return source.trim() === "" ? "種別記載なし" : source;
+}
+
+export function compareSourceOrder(a: string, b: string): number {
+  const rank = (source: string) => {
+    const index = SOURCE_STYLES.findIndex((style) => style.source === source);
+    return index === -1 ? SOURCE_STYLES.length : index;
+  };
+  return rank(a) - rank(b) || a.localeCompare(b, "ja-JP");
+}
+
+/** 電源別の平均出力（MW）推移。30 分値 kWh を 2 倍して MW に換算する。 */
+export function buildSourceSeries(
+  model: Pick<DashboardModel, "data" | "generationSlots">,
+  area: string,
+): Array<{ source: string; values: Array<number | null>; totalKwh: number }> {
+  const points = area === ALL_AREAS
+    ? model.data.generation.hourlyBySource
+    : (model.data.generation.hourlyBySourceByArea?.[area] ?? []);
+  return Object.keys(points[0]?.values ?? {})
+    .map((source) => ({
+      source,
+      values: points.map((point, slot) =>
+        slot < model.generationSlots ? ((point.values[source] ?? 0) * 2) / 1000 : null,
+      ),
+      totalKwh: sum(points.map((point) => point.values[source] ?? 0)),
+    }))
+    .filter((series) => series.totalKwh > 0)
+    .sort((a, b) => compareSourceOrder(a.source, b.source));
+}
+
+export function buildAreaSnapshot(model: DashboardModel, area: string, slot: number): AreaSnapshot {
+  const reserve = slot < model.reserveSlots ? model.reserveByArea.get(area) : undefined;
+  const point = model.data.generation.hourlyTotalByArea[slot]?.values;
+  const generationKwh = slot < model.generationSlots && point
+    ? (area === ALL_AREAS ? sum(Object.values(point)) : (point[area] ?? null))
+    : null;
+  const generationMw = generationKwh === null ? null : (generationKwh * 2) / 1000;
+  const demandMw = area === ALL_AREAS ? buildDemandSeries(model, area)[slot] : (reserve?.demandMw[slot] ?? null);
+  return {
+    area,
+    demandMw,
+    supplyMw: reserve?.supplyMw[slot] ?? null,
+    areaReserveRate: reserve?.reserveRate[slot] ?? null,
+    blockReserveRate: reserve?.blockReserveRate[slot] ?? null,
+    generationMw,
+    generationToDemand: generationMw !== null && demandMw ? (generationMw / demandMw) * 100 : null,
+    netImport: computeNetImport(model.interties.lines, area, slot),
+  };
+}
+
+export type ReserveBlock = { areas: string[]; rate: number };
+
+/** 広域予備率が同じ（＝同一ブロックとして計算された）エリアをまとめ、低い順に返す。 */
+export function buildReserveBlocks(model: DashboardModel, slot: number): ReserveBlock[] {
+  if (slot >= model.reserveSlots) return [];
+  const blocks = new Map<string, ReserveBlock>();
+  model.areas.forEach((area) => {
+    const row = model.reserveByArea.get(area);
+    const rate = row?.blockReserveRate[slot];
+    if (!row || rate === undefined) return;
+    const key = `${rate}|${row.blockDemandMw[slot]}`;
+    const block = blocks.get(key) ?? { areas: [], rate };
+    block.areas.push(area);
+    blocks.set(key, block);
+  });
+  return Array.from(blocks.values()).sort((a, b) => a.rate - b.rate);
+}
+
+export type ReserveLevel = { key: "critical" | "serious" | "warning" | "good"; label: string };
+
+export function reserveLevel(rate: number): ReserveLevel {
+  if (rate < 3) return { key: "critical", label: "3%未満" };
+  if (rate < 5) return { key: "serious", label: "3〜5%" };
+  if (rate < 8) return { key: "warning", label: "5〜8%" };
+  return { key: "good", label: "8%以上" };
+}
+
+// ---------------------------------------------------------------------------
+// ユニット
+// ---------------------------------------------------------------------------
+
+/** 発電所名にユニット番号が含まれる場合は重複させない */
 export function buildUnitLabel(plantName: string, unitName: string): string {
-  if (!unitName) return plantName;
-  // If plantName already contains a unit-like suffix (号機, 号系列, 号),
-  // the unit info is already embedded — use plantName as-is.
-  if (/[０-９0-9][号]/.test(plantName)) return plantName;
+  if (!unitName || /[０-９0-9][号]/.test(plantName)) return plantName;
   return `${plantName} ${unitName}`;
 }
 
-export function buildGeneratorStatusCards(params: {
-  unitSeries: UnitSeries[];
-  topUnits: TopUnit[];
-  allPlantSummaries: PlantSummaryRow[];
-  areaTotals: Array<{ area: string; totalKwh: number }>;
-  hourlyBySourceByArea?: Record<string, Array<{ time: string; values: Record<string, number> }>>;
-  selectedArea: string;
-  sourceColorByName: Map<string, string>;
-}): { cards: GeneratorStatusCard[]; treemapItems: GeneratorTreemapItem[] } {
-  const { unitSeries, topUnits, allPlantSummaries, areaTotals, hourlyBySourceByArea, selectedArea, sourceColorByName } = params;
-
-  // When unitSeries is not available (older data), fall back to topUnits
-  // so that labels still show unit-level detail (e.g. "坂出発電所 1号機").
-  let effectiveUnitSeries: UnitSeries[] = unitSeries.length > 0
-    ? unitSeries
-    : topUnits.map((u) => ({
-        area: u.area,
-        plantName: u.plantName,
-        unitName: u.unitName,
-        sourceType: u.sourceType,
-        dailyKwh: u.dailyKwh,
-        values: [],
-      }));
-
-  // When unitSeries exists but has empty values (pre-ingest data),
-  // estimate per-unit time series by proportionally distributing the
-  // area×sourceType totals from hourlyBySourceByArea based on dailyKwh share.
-  const needsEstimation = effectiveUnitSeries.length > 0
-    && effectiveUnitSeries.every((u) => u.values.length === 0)
-    && hourlyBySourceByArea;
-
-  if (needsEstimation) {
-    // Compute total dailyKwh per (area, sourceType) for share calculation
-    const areaSourceKwh = new Map<string, number>();
-    for (const u of effectiveUnitSeries) {
-      const key = `${u.area}\0${u.sourceType}`;
-      areaSourceKwh.set(key, (areaSourceKwh.get(key) ?? 0) + u.dailyKwh);
-    }
-
-    effectiveUnitSeries = effectiveUnitSeries.map((u) => {
-      const areaSlots = hourlyBySourceByArea[u.area];
-      if (!areaSlots || areaSlots.length === 0) return u;
-
-      const key = `${u.area}\0${u.sourceType}`;
-      const totalKwh = areaSourceKwh.get(key) ?? 0;
-      const share = totalKwh > 0 ? u.dailyKwh / totalKwh : 0;
-
-      const values = areaSlots.map((slot) => {
-        const sourceKwh = slot.values[u.sourceType] ?? 0;
-        return Math.round(sourceKwh * share);
-      });
-
-      return { ...u, values };
-    });
-  }
-
-  const areaTotalMap = new Map(areaTotals.map((item) => [item.area, item.totalKwh]));
-
-  // Group units by area
-  const unitsByArea = new Map<string, UnitSeries[]>();
-  effectiveUnitSeries.forEach((unit) => {
-    const list = unitsByArea.get(unit.area) ?? [];
-    list.push(unit);
-    unitsByArea.set(unit.area, list);
-  });
-
-  // plantSummaries for treemap
-  const plantsByArea = new Map<string, PlantSummaryRow[]>();
-  allPlantSummaries.forEach((plant) => {
-    const list = plantsByArea.get(plant.area) ?? [];
-    list.push(plant);
-    plantsByArea.set(plant.area, list);
-  });
-
-  const allAreaNames = new Set<string>();
-  unitsByArea.forEach((_, area) => allAreaNames.add(area));
-  plantsByArea.forEach((_, area) => allAreaNames.add(area));
-
-  const treemapItems: GeneratorTreemapItem[] = [];
-  const cards: GeneratorStatusCard[] = [];
-
-  const areaNames = Array.from(allAreaNames).sort(compareAreaOrder);
-  for (const area of areaNames) {
-    if (selectedArea !== "全エリア" && area !== selectedArea) continue;
-
-    const areaUnits = unitsByArea.get(area) ?? [];
-    const plants = plantsByArea.get(area) ?? [];
-    const areaKwh = areaTotalMap.get(area) ?? areaUnits.reduce((s, u) => s + u.dailyKwh, 0);
-    const areaColor = FLOW_AREA_COLORS[area] ?? FLOW_AREA_COLORS.default;
-
-    // Build per-unit time-series and unit list
-    const sourceUnitIndex = new Map<string, number>();
-    const timeSeries: GeneratorTimeSeriesItem[] = [];
-    const units: UnitListItem[] = [];
-
-    for (const unit of areaUnits) {
-      const baseColor = sourceColorByName.get(unit.sourceType)
-        ?? SOURCE_COLOR_MAP[unit.sourceType]
-        ?? SOURCE_COLORS[0];
-      const idx = sourceUnitIndex.get(unit.sourceType) ?? 0;
-      sourceUnitIndex.set(unit.sourceType, idx + 1);
-      const color = idx === 0 ? baseColor : unitColor(baseColor, idx);
-      const label = buildUnitLabel(unit.plantName, unit.unitName);
-
-      units.push({ label, sourceType: unit.sourceType, dailyKwh: unit.dailyKwh, color });
-
-      if (unit.values.length > 0) {
-        timeSeries.push({ name: label, color, data: unit.values });
-      }
-    }
-
-    // generators (plant-level summary for treemap header info)
-    const generators: GeneratorStatusItem[] = plants.slice(0, 10).map((plant) => {
-      const color = sourceColorByName.get(plant.sourceType)
-        ?? SOURCE_COLOR_MAP[plant.sourceType]
-        ?? SOURCE_COLORS[0];
-      const theoreticalMaxKwh = (plant.maxOutputManKw ?? 0) * 10_000 * 24;
-      const utilizationPercent = theoreticalMaxKwh > 0
-        ? clamp((plant.dailyKwh / theoreticalMaxKwh) * 100, 0, 100)
-        : 0;
-      return {
-        plantName: plant.plantName,
-        sourceType: plant.sourceType,
-        dailyKwh: plant.dailyKwh,
-        maxOutputManKw: plant.maxOutputManKw,
-        sharePercent: areaKwh > 0 ? (plant.dailyKwh / areaKwh) * 100 : 0,
-        utilizationPercent: roundTo(utilizationPercent, 1),
-        color,
-      };
-    });
-
-    cards.push({
-      area, areaColor, totalKwh: areaKwh, generators, units, timeSeries,
-      isPlantLevel: timeSeries.length > 0,
-    });
-
-    // treemap items: top 8 plants per area
-    plants.slice(0, 8).forEach((plant) => {
-      const color = sourceColorByName.get(plant.sourceType)
-        ?? SOURCE_COLOR_MAP[plant.sourceType]
-        ?? SOURCE_COLORS[0];
-      treemapItems.push({
-        area, plantName: plant.plantName, sourceType: plant.sourceType,
-        dailyKwh: plant.dailyKwh, color,
-      });
-    });
-  }
-
-  return { cards, treemapItems };
+/** 当日 30 分値の最大（MW）。定格出力ではない。 */
+export function unitPeakMw(unit: Pick<UnitSeries, "values">): number | null {
+  return unit.values.length > 0 ? (Math.max(...unit.values) * 2) / 1000 : null;
 }

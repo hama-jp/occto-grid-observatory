@@ -1,109 +1,111 @@
-import { memo } from "react";
-import { Panel, CompositionLegendList } from "@/components/ui/dashboard-ui";
-import { ChartErrorBoundary } from "@/components/ui/error-boundary";
-import { SELECT_COMPACT_CLASS } from "@/lib/styles";
+"use client";
 
-import { ResponsiveECharts as ReactECharts } from "@/components/ui/responsive-echarts";
+import { EmptyState, Legend, Panel, TimeChart, slotTable } from "@/components/ui/dashboard-ui";
+import { buildSupplyDemandOption } from "@/lib/chart-options/generation";
+import { chartTheme, formatMw, sourceColor } from "@/lib/chart-options/shared";
+import { ALL_AREAS, buildDemandSeries, buildSourceSeries, sourceLabel, type DashboardModel } from "@/lib/dashboard-computations";
+import { formatEnergyGwh } from "@/lib/formatters";
 
-type GenerationSectionProps = {
-  showGenerationTrend: boolean;
-  showSourceComposition: boolean;
-  generationTrendArea: string;
-  setGenerationTrendArea: (area: string) => void;
-  sourceDonutArea: string;
-  setSourceDonutArea: (area: string) => void;
-  areas: string[];
-  generationLineOption: Record<string, unknown>;
-  sourceDonutOption: Record<string, unknown>;
-  sourceCompositionItems: Array<{ name: string; totalKwh: number; percent: number; color: string }>;
-  useInlineDonutLegend: boolean;
+type SectionProps = {
+  model: DashboardModel;
+  area: string;
+  slot: number;
+  isDark: boolean;
+  onSelectSlot: (slot: number) => void;
 };
 
-function GenerationSectionImpl({
-  showGenerationTrend,
-  showSourceComposition,
-  generationTrendArea,
-  setGenerationTrendArea,
-  sourceDonutArea,
-  setSourceDonutArea,
-  areas,
-  generationLineOption,
-  sourceDonutOption,
-  sourceCompositionItems,
-  useInlineDonutLegend,
-}: GenerationSectionProps) {
+const areaLabel = (area: string) => (area === ALL_AREAS ? "全国" : area);
+
+/** 需要（線）と公開対象ユニット出力（面）を同じ軸に重ね、公開データで説明できない差を見えるようにする */
+export function SupplyDemandPanel({ model, area, slot, isDark, onSelectSlot }: SectionProps) {
+  const sources = buildSourceSeries(model, area);
+  const demand = buildDemandSeries(model, area);
   return (
-    <ChartErrorBoundary sectionName="発電トレンド・構成">
-    <section className="grid grid-cols-1 gap-4 lg:grid-cols-12">
-      {showGenerationTrend ? (
-        <Panel
-          title="発電方式別 30分推移（1時間換算MWh）"
-          className={showSourceComposition ? "lg:col-span-7" : "lg:col-span-12"}
-          testId="generation-trend-panel"
-        >
-          <div className="mb-2 flex justify-end">
-            <label htmlFor="generation-area" className="mr-2 text-sm text-slate-600 dark:text-slate-300">
-              表示エリア
-            </label>
-            <select
-              id="generation-area"
-              className={SELECT_COMPACT_CLASS}
-              value={generationTrendArea}
-              onChange={(event) => setGenerationTrendArea(event.target.value)}
-            >
-              {areas.map((area) => (
-                <option key={area} value={area}>
-                  {area}
-                </option>
-              ))}
-            </select>
-          </div>
-          <div data-testid="generation-trend-chart" role="img" aria-label="発電方式別30分推移チャート（1時間換算MWh）">
-            <ReactECharts option={generationLineOption} style={{ height: 360 }} />
-          </div>
-        </Panel>
-      ) : null}
-      {showSourceComposition ? (
-        <Panel
-          title="発電方式 構成比"
-          className={showGenerationTrend ? "lg:col-span-5" : "lg:col-span-12"}
-          testId="source-composition-panel"
-        >
-          <div className="mb-2 flex justify-end">
-            <label htmlFor="source-donut-area" className="mr-2 text-sm text-slate-600 dark:text-slate-300">
-              表示エリア
-            </label>
-            <select
-              id="source-donut-area"
-              className={SELECT_COMPACT_CLASS}
-              value={sourceDonutArea}
-              onChange={(event) => setSourceDonutArea(event.target.value)}
-            >
-              {areas.map((area) => (
-                <option key={area} value={area}>
-                  {area}
-                </option>
-              ))}
-            </select>
-          </div>
-          <div
-            className={`items-center gap-4 ${
-              useInlineDonutLegend ? "grid lg:grid-cols-[minmax(0,300px)_minmax(0,1fr)]" : ""
-            }`}
-          >
-            <div data-testid="source-composition-chart" role="img" aria-label="発電方式構成比チャート" className="mx-auto w-full max-w-[300px]">
-              <ReactECharts option={sourceDonutOption} style={{ height: 300 }} />
-            </div>
-            <CompositionLegendList
-              items={sourceCompositionItems}
-              className={useInlineDonutLegend ? "" : "mt-3"}
-            />
-          </div>
-        </Panel>
-      ) : null}
-    </section>
-    </ChartErrorBoundary>
+    <Panel
+      title={`需要と公開対象ユニットの出力（${areaLabel(area)}）`}
+      testId="generation-trend-panel"
+      note="塗りは10万kW以上の公開対象ユニットだけの出力です。需要との差には、太陽光・風力・小規模電源や、エリア間の受電・送電が含まれます。発電不足を示すものではありません。"
+      table={() => slotTable([
+        { name: "需要", values: demand },
+        ...sources.map((series) => ({ name: sourceLabel(series.source), values: series.values })),
+      ], formatMw)}
+    >
+      <Legend items={[
+        { label: "需要", color: chartTheme(isDark).contrast, line: true },
+        ...sources.map((series) => ({ label: sourceLabel(series.source), color: sourceColor(series.source, isDark) })),
+      ]} />
+      <TimeChart
+        testId="generation-trend-chart"
+        label={`${areaLabel(area)}の需要と電源別出力の推移`}
+        height={320}
+        option={buildSupplyDemandOption({ sources, demand, slot, isDark })}
+        onSelectSlot={onSelectSlot}
+      />
+      {model.generationSlots < 48 ? <p className="mt-2 text-xs text-ink-2">発電実績は途中の時刻まで公表されています。以降は空白で表示します。</p> : null}
+    </Panel>
   );
 }
 
-export const GenerationSection = memo(GenerationSectionImpl);
+function BarRow({ label, color, value, max, detail, selected = false }: { label: string; color: string; value: number; max: number; detail: string; selected?: boolean }) {
+  return (
+    <li className="grid grid-cols-[6.25rem_minmax(0,1fr)_auto] items-center gap-3 py-1.5 text-sm">
+      <span className={selected ? "font-bold" : ""}>{label}</span>
+      <span className="h-3">
+        <span className="block h-full rounded-r" style={{ width: `${(value / max) * 100}%`, minWidth: 1, backgroundColor: color }} />
+      </span>
+      <span className="min-w-[8.25rem] whitespace-nowrap text-right tabular-nums">{detail}</span>
+    </li>
+  );
+}
+
+export function SourceMixPanel({ model, area, isDark }: Pick<SectionProps, "model" | "area" | "isDark">) {
+  const sources = buildSourceSeries(model, area).sort((a, b) => b.totalKwh - a.totalKwh);
+  const total = sources.reduce((sum, series) => sum + series.totalKwh, 0);
+  return (
+    <Panel
+      title={`公開対象ユニットの内訳（${areaLabel(area)}）`}
+      testId="source-mix-panel"
+      note="割合は公開対象ユニットの合計に対するものです。太陽光・風力などを含む実際の電源構成とは異なります。"
+    >
+      {total === 0 ? <EmptyState>このエリアの発電実績はありません。</EmptyState> : (
+        <ul>
+          {sources.map((series) => (
+            <BarRow
+              key={series.source}
+              label={sourceLabel(series.source)}
+              color={sourceColor(series.source, isDark)}
+              value={series.totalKwh}
+              max={sources[0].totalKwh}
+              detail={`${formatEnergyGwh(series.totalKwh)}　${((series.totalKwh / total) * 100).toFixed(1)}%`}
+            />
+          ))}
+          <li className="mt-2 flex justify-between border-t border-line pt-2 text-sm font-bold">
+            <span>合計</span><span className="tabular-nums">{formatEnergyGwh(total)}</span>
+          </li>
+        </ul>
+      )}
+    </Panel>
+  );
+}
+
+export function AreaGenerationPanel({ model, area, isDark }: Pick<SectionProps, "model" | "area" | "isDark">) {
+  const theme = chartTheme(isDark);
+  const rows = model.data.generation.areaTotals;
+  return (
+    <Panel title="エリア別の発電量" testId="area-generation-panel" note="発電所があるエリアで集計しています。発電した電力が、そのエリアで使われたとは限りません。">
+      <ul>
+        {rows.map((row) => (
+          <BarRow
+            key={row.area}
+            label={row.area}
+            color={area === ALL_AREAS || area === row.area ? theme.accent : theme.muted}
+            value={row.totalKwh}
+            max={Math.max(rows[0].totalKwh, 1)}
+            detail={formatEnergyGwh(row.totalKwh)}
+            selected={area === row.area}
+          />
+        ))}
+      </ul>
+    </Panel>
+  );
+}

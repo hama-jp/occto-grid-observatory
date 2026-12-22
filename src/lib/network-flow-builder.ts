@@ -11,8 +11,9 @@
  */
 
 import type { DashboardData } from "@/lib/dashboard-types";
-import { FLOW_AREA_COLORS, MAX_ANIMATED_FLOW_LINES_PER_AREA, MAP_VIEWBOX } from "@/lib/constants";
+import { MAX_ANIMATED_FLOW_LINES_PER_AREA, MAP_VIEWBOX } from "@/lib/constants";
 import { numberFmt, decimalFmt, formatVoltageKv } from "@/lib/formatters";
+import { parseDirection } from "@/lib/geo-coordinates";
 import type { NetworkAnimationPath } from "@/lib/geo-viewport";
 import {
   extractIntraAreaLinks,
@@ -54,6 +55,7 @@ export type NetworkFlowSlotParams = {
   filteredIntertieSeries: NetworkFlowTopologyParams["filteredIntertieSeries"];
   clampedNetworkFlowSlotIndex: number;
   selectedFlowDateTimeLabel: string;
+  isDark?: boolean;
   maxAnimatedFlowLinesPerArea?: number;
 };
 
@@ -181,9 +183,13 @@ export function buildFlowNetworkOption(
     filteredIntertieSeries,
     clampedNetworkFlowSlotIndex,
     selectedFlowDateTimeLabel,
+    isDark = false,
     maxAnimatedFlowLinesPerArea = MAX_ANIMATED_FLOW_LINES_PER_AREA,
   } = params;
   const { nodes, nodePointById, areaCategories, stationPositions } = topology;
+  // 太さ・色の基準は当日最大で固定する。コマごとに変えると時刻間で比較できなくなる。
+  const lineScaleMw = Math.max(...lineSeries.map((line) => line.peakAbsMw), 1);
+  const intertieScaleMw = Math.max(...filteredIntertieSeries.map((line) => line.peakAbsMw), 1);
 
   // 1. Per-slot link values (reuses parsed directions but re-evaluates slot values)
   const { links } = extractIntraAreaLinks(lineSeries, clampedNetworkFlowSlotIndex);
@@ -199,13 +205,13 @@ export function buildFlowNetworkOption(
   );
 
   // 3. Build rendered links and intertie line data for this slot
-  const renderedLinks = buildRenderedLinks(links, stationPositions);
-  const intertieBridgeLineData = buildIntertieBridgeLines(intertieBridgeMap);
-  const intertieFacilityLineData = buildIntertieFacilityLines(intertieFacilityMap, nodePointById);
+  const renderedLinks = buildRenderedLinks(links, stationPositions, lineScaleMw);
+  const intertieBridgeLineData = buildIntertieBridgeLines(intertieBridgeMap, intertieScaleMw);
+  const intertieFacilityLineData = buildIntertieFacilityLines(intertieFacilityMap, nodePointById, intertieScaleMw);
 
   // 4. Build animation paths
-  const majorFlowAnimationPaths = buildFlowAnimationPaths(renderedLinks, nodePointById, maxAnimatedFlowLinesPerArea);
-  const intertieAnimationPaths = buildIntertieAnimationPaths(intertieFacilityLineData, intertieBridgeLineData);
+  const majorFlowAnimationPaths = buildFlowAnimationPaths(renderedLinks, nodePointById, maxAnimatedFlowLinesPerArea, lineScaleMw);
+  const intertieAnimationPaths = buildIntertieAnimationPaths(intertieFacilityLineData, intertieBridgeLineData, intertieScaleMw);
 
   // 5. Assemble chart option
   const option = {
@@ -232,20 +238,22 @@ export function buildFlowNetworkOption(
       }) => {
         if (params.dataType === "edge") {
           const voltageText = formatVoltageKv(params.data.voltageKv);
-          return `${params.data.area} | ${params.data.lineName}<br/>区分: 地域内送電線<br/>定義方向: ${
-            params.data.positiveDirection
-          }<br/>表示時刻: ${selectedFlowDateTimeLabel}<br/>潮流: ${decimalFmt.format(params.data.value)} MW<br/>最大|潮流|: ${numberFmt.format(
-            params.data.peakAbsMw ?? 0,
-          )} MW${voltageText ? `<br/>電圧: ${voltageText}` : ""}`;
+          const direction = parseDirection(params.data.positiveDirection ?? "");
+          const route = direction
+            ? params.data.value >= 0
+              ? `${direction.source} → ${direction.target}`
+              : `${direction.target} → ${direction.source}`
+            : "";
+          return `${params.data.area} | ${params.data.lineName}${voltageText ? `（${voltageText}）` : ""}<br/>${route}<br/>${selectedFlowDateTimeLabel}: <b>${numberFmt.format(
+            Math.round(Math.abs(params.data.value)),
+          )} MW</b><br/>当日最大: ${numberFmt.format(params.data.peakAbsMw ?? 0)} MW`;
         }
         if (params.data.nodeType === "power") {
-          return `${params.data.area} | ${params.name}<br/>区分: 電源<br/>平均出力: ${decimalFmt.format(
+          return `${params.data.area} | ${params.name}<br/>区分: 電源<br/>1日平均出力: ${decimalFmt.format(
             params.data.value,
-          )} MW<br/>方式: ${params.data.sourceType ?? "不明"}<br/>最大出力: ${decimalFmt.format(
-            params.data.maxOutputManKw ?? 0,
-          )} 万kW<br/>日量: ${numberFmt.format(
-            Math.round(params.data.dailyKwh ?? 0),
-          )} kWh`;
+          )} MW<br/>方式: ${params.data.sourceType ?? "不明"}<br/>当日最大（定格ではない）: ${numberFmt.format(
+            Math.round((params.data.maxOutputManKw ?? 0) * 10),
+          )} MW`;
         }
         if (params.data.nodeType === "converter") {
           return `${params.data.area} | ${params.name}<br/>区分: 変換所<br/>接続本数: ${numberFmt.format(
@@ -257,14 +265,6 @@ export function buildFlowNetworkOption(
         )} 本`;
       },
     },
-    legend: [
-      {
-        type: "scroll",
-        top: 10,
-        data: areaCategories,
-        textStyle: { color: "#334155" },
-      },
-    ],
     series: [
       {
         type: "lines",
@@ -285,10 +285,10 @@ export function buildFlowNetworkOption(
             };
           }) =>
             `${params.data.sourceArea} → ${params.data.targetArea}<br/>区分: ${
-              params.data.currentType === "dc" ? "直流連係線" : "連係線"
-            }<br/>表示時刻: ${selectedFlowDateTimeLabel}<br/>潮流: ${decimalFmt.format(
+              params.data.currentType === "dc" ? "直流連系線" : "連系線"
+            }<br/>${selectedFlowDateTimeLabel}<br/>潮流: ${decimalFmt.format(
               params.data.absMw,
-            )} MW<br/>最大|潮流|: ${numberFmt.format(params.data.peakAbsMw)} MW<br/>連係線: ${Array.from(
+            )} MW<br/>当日最大: ${numberFmt.format(params.data.peakAbsMw)} MW<br/>連系線: ${Array.from(
               params.data.intertieNames,
             ).join(" / ")}`,
         },
@@ -313,9 +313,9 @@ export function buildFlowNetworkOption(
               intertieNames: Set<string>;
             };
           }) =>
-            `${params.data.sourceArea} → ${params.data.targetArea}<br/>区分: 連係線（エリア橋）<br/>表示時刻: ${selectedFlowDateTimeLabel}<br/>潮流: ${decimalFmt.format(
+            `${params.data.sourceArea} → ${params.data.targetArea}<br/>区分: 連系線（エリア橋）<br/>${selectedFlowDateTimeLabel}<br/>潮流: ${decimalFmt.format(
               params.data.absMw,
-            )} MW<br/>最大|潮流|: ${numberFmt.format(params.data.peakAbsMw)} MW<br/>連係線: ${Array.from(
+            )} MW<br/>当日最大: ${numberFmt.format(params.data.peakAbsMw)} MW<br/>連系線: ${Array.from(
               params.data.intertieNames,
             ).join(" / ")}`,
         },
@@ -334,10 +334,7 @@ export function buildFlowNetworkOption(
         bottom: 0,
         data: nodes,
         links: renderedLinks,
-        categories: areaCategories.map((name) => ({
-          name,
-          itemStyle: { color: FLOW_AREA_COLORS[name] ?? FLOW_AREA_COLORS.default },
-        })),
+        categories: areaCategories.map((name) => ({ name })),
         lineStyle: {
           opacity: 0.72,
         },
@@ -353,9 +350,9 @@ export function buildFlowNetworkOption(
             return "";
           },
           position: "right",
-          color: "#1f2937",
+          color: isDark ? "#e8eaed" : "#1f2937",
           fontSize: 10,
-          backgroundColor: "rgba(255,255,255,0.72)",
+          backgroundColor: isDark ? "rgba(23,25,29,0.78)" : "rgba(255,255,255,0.78)",
           borderRadius: 4,
           padding: [1, 3],
         },

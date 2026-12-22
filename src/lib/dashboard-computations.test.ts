@@ -1,180 +1,144 @@
-import { describe, it, expect } from "vitest";
+import { describe, expect, it } from "vitest";
+import type { AreaReserveSeries, DashboardData } from "./dashboard-types";
 import {
-  buildAllPlantSummaries,
-  buildInterAreaFlowTextRows,
+  ALL_AREAS,
+  buildAreaSnapshot,
+  buildDashboardModel,
+  buildReserveBlocks,
+  buildUnitLabel,
+  computeNetImport,
+  countPublishedSlots,
+  describeFlow,
+  formatSlotRange,
+  reserveLevel,
 } from "./dashboard-computations";
+import { INTERTIE_DEFINITIONS } from "./constants";
 
-// ---------------------------------------------------------------------------
-// buildAllPlantSummaries
-// ---------------------------------------------------------------------------
+const flat = (value: number) => new Array<number>(48).fill(value);
 
-describe("buildAllPlantSummaries", () => {
-  it("returns sorted plantSummaries when available", () => {
-    const result = buildAllPlantSummaries({
-      plantSummaries: [
-        { area: "東京", plantName: "A発電所", sourceType: "火力（ガス）", dailyKwh: 100_000, maxOutputManKw: 10 },
-        { area: "東京", plantName: "B発電所", sourceType: "原子力", dailyKwh: 500_000, maxOutputManKw: 50 },
-      ],
+function reserve(area: string, demand: number, blockRate: number): AreaReserveSeries {
+  return {
+    area,
+    demandMw: flat(demand),
+    supplyMw: flat(demand * 1.1),
+    reserveMw: flat(demand * 0.1),
+    reserveRate: flat(10),
+    usageRate: flat(90),
+    blockDemandMw: flat(blockRate * 100),
+    blockSupplyMw: flat(0),
+    blockReserveMw: flat(0),
+    blockReserveRate: flat(blockRate),
+    blockUsageRate: flat(0),
+  };
+}
+
+function fixture(interties: Record<string, number[]>, generationKwh = flat(500_000)): DashboardData {
+  const points = generationKwh.map((value) => ({ time: "", values: { 四国: value } }));
+  return {
+    meta: {
+      targetDate: "2026/11/08",
+      fetchedAt: "",
+      generationRows: 1,
+      flowRows: 0,
+      slotCount: 48,
+      slotLabels: { generation: [], flow: [] },
+      sources: { generationCsv: "", flowCsv: "" },
+    },
+    generation: {
+      areaTotals: [{ area: "四国", totalKwh: 0 }],
+      sourceTotals: [],
+      hourlyBySource: generationKwh.map((value) => ({ time: "", values: { 水力: value } })),
+      hourlyTotalByArea: points,
       topUnits: [],
-    });
-    expect(result).toHaveLength(2);
-    expect(result[0].plantName).toBe("B発電所");
-    expect(result[1].plantName).toBe("A発電所");
+      unitSeries: [
+        { area: "四国", plantName: "A発電所", unitName: "1号機", sourceType: "水力", dailyKwh: 0, values: generationKwh },
+      ],
+    },
+    reserves: { areaSeries: [reserve("四国", 2000, 20), reserve("九州", 8000, 12), reserve("中国", 5000, 12)] },
+    flows: {
+      areaSummaries: [],
+      hourlyAbsByArea: [],
+      hourlyAbsStats: [],
+      lineSeries: [],
+      intertieSeries: Object.entries(interties).map(([intertieName, values]) => ({
+        intertieName, sourceArea: "", targetArea: "", peakAbsMw: 0, avgMw: 0, avgAbsMw: 0, values,
+      })),
+    },
+    insights: { areaBalance: [] },
+  };
+}
+
+const complete = Object.fromEntries(INTERTIE_DEFINITIONS.map((line) => [line.name, flat(100)]));
+
+describe("normalization", () => {
+  it("replaces a published daily total that contradicts the 30-minute values", () => {
+    const model = buildDashboardModel(fixture(complete));
+    expect(model.correctedUnits).toEqual(["A発電所 1号機"]);
+    expect(model.data.generation.unitSeries?.[0].dailyKwh).toBe(24_000_000);
+    expect(model.data.generation.areaTotals).toEqual([{ area: "四国", totalKwh: 24_000_000 }]);
   });
 
-  it("falls back to aggregating topUnits when plantSummaries is empty", () => {
-    const result = buildAllPlantSummaries({
-      plantSummaries: [],
-      topUnits: [
-        { area: "東京", plantName: "X発電所", unitName: "1号機", sourceType: "火力（ガス）", dailyKwh: 200_000, maxOutputManKw: 5 },
-        { area: "東京", plantName: "X発電所", unitName: "2号機", sourceType: "火力（ガス）", dailyKwh: 150_000, maxOutputManKw: 4 },
-        { area: "中部", plantName: "Y発電所", unitName: "1号機", sourceType: "原子力", dailyKwh: 600_000, maxOutputManKw: 20 },
-      ],
-    });
-    expect(result).toHaveLength(2);
-    expect(result[0].plantName).toBe("Y発電所");
-    expect(result[0].dailyKwh).toBe(600_000);
-    expect(result[1].plantName).toBe("X発電所");
-    expect(result[1].dailyKwh).toBe(350_000);
-    expect(result[1].maxOutputManKw).toBe(9); // 5 + 4
-  });
-
-  it("returns empty array when both inputs are empty", () => {
-    const result = buildAllPlantSummaries({
-      plantSummaries: [],
-      topUnits: [],
-    });
-    expect(result).toEqual([]);
-  });
-
-  it("uses plantSummaries when defined (ignoring topUnits)", () => {
-    const result = buildAllPlantSummaries({
-      plantSummaries: [
-        { area: "北海道", plantName: "Z発電所", sourceType: "水力", dailyKwh: 50_000, maxOutputManKw: 3 },
-      ],
-      topUnits: [
-        { area: "東京", plantName: "X発電所", unitName: "1号機", sourceType: "火力（ガス）", dailyKwh: 200_000, maxOutputManKw: 5 },
-      ],
-    });
-    expect(result).toHaveLength(1);
-    expect(result[0].plantName).toBe("Z発電所");
+  it("treats trailing all-zero slots as unpublished, not as zero output", () => {
+    const partial = flat(500_000).map((value, slot) => (slot < 20 ? value : 0));
+    expect(countPublishedSlots([partial, flat(0)])).toBe(20);
+    const model = buildDashboardModel(fixture(complete, partial));
+    expect(buildAreaSnapshot(model, "四国", 19).generationMw).toBe(1000);
+    expect(buildAreaSnapshot(model, "四国", 20).generationMw).toBeNull();
   });
 });
 
-// ---------------------------------------------------------------------------
-// buildInterAreaFlowTextRows
-// ---------------------------------------------------------------------------
-
-describe("buildInterAreaFlowTextRows", () => {
-  const baseSeries = [
-    {
-      intertieName: "連系線A",
-      sourceArea: "東京",
-      targetArea: "中部",
-      peakAbsMw: 500,
-      avgMw: 200,
-      avgAbsMw: 200,
-      values: [100, 200, -150, 300],
-    },
-    {
-      intertieName: "連系線B",
-      sourceArea: "東北",
-      targetArea: "東京",
-      peakAbsMw: 300,
-      avgMw: 100,
-      avgAbsMw: 100,
-      values: [50, -80, 120, 90],
-    },
-  ];
-
-  it("aggregates flow values by area pair at selected slot", () => {
-    const result = buildInterAreaFlowTextRows({
-      selectedArea: "全エリア",
-      isMobileViewport: false,
-      filteredIntertieSeries: baseSeries,
-      clampedNetworkFlowSlotIndex: 0,
-      interAreaFlows: [],
-    });
-    expect(result.length).toBeGreaterThan(0);
-    const tokyoChubu = result.find(
-      (row) => row.sourceArea === "東京" && row.targetArea === "中部",
-    );
-    expect(tokyoChubu).toBeDefined();
-    expect(tokyoChubu!.upMw).toBe(100);
+describe("computeNetImport", () => {
+  it("sums imports with the sign convention source → target", () => {
+    const { interties } = buildDashboardModel(fixture({ ...complete, 本四連系線: flat(-900) }));
+    expect(computeNetImport(interties.lines, "四国", 0)).toEqual({ valueMw: -800, reason: null });
   });
 
-  it("filters by selectedArea", () => {
-    const result = buildInterAreaFlowTextRows({
-      selectedArea: "東京",
-      isMobileViewport: false,
-      filteredIntertieSeries: baseSeries,
-      clampedNetworkFlowSlotIndex: 0,
-      interAreaFlows: [],
-    });
-    for (const row of result) {
-      expect(row.sourceArea === "東京" || row.targetArea === "東京").toBe(true);
-    }
+  it("refuses to total an area when a line is missing", () => {
+    const partial = { ...complete };
+    delete (partial as Record<string, number[]>)["本四連系線"];
+    const { interties } = buildDashboardModel(fixture(partial));
+    expect(interties.missingNames).toContain("本四連系線");
+    expect(computeNetImport(interties.lines, "四国", 0).valueMw).toBeNull();
+    expect(computeNetImport(interties.lines, "九州", 0).valueMw).toBe(100);
   });
 
-  it("handles negative flow values (splits into up/down)", () => {
-    const result = buildInterAreaFlowTextRows({
-      selectedArea: "全エリア",
-      isMobileViewport: false,
-      filteredIntertieSeries: baseSeries,
-      clampedNetworkFlowSlotIndex: 2, // slot 2: -150 for line A, 120 for line B
-      interAreaFlows: [],
-    });
-    const tokyoChubu = result.find(
-      (row) => row.sourceArea === "東京" && row.targetArea === "中部",
-    );
-    // -150 means flow is reversed, so downMw should have the absolute value
-    expect(tokyoChubu).toBeDefined();
-    expect(tokyoChubu!.downMw).toBe(150);
+  it("refuses to total an area when a line is published as zero all day", () => {
+    const { interties } = buildDashboardModel(fixture({ ...complete, 三重東近江線: flat(0) }));
+    expect(computeNetImport(interties.lines, "中部", 0).valueMw).toBeNull();
+    expect(computeNetImport(interties.lines, "関西", 0).valueMw).toBeNull();
   });
 
-  it("falls back to interAreaFlows when intertieSeries is empty", () => {
-    const result = buildInterAreaFlowTextRows({
-      selectedArea: "全エリア",
-      isMobileViewport: false,
-      filteredIntertieSeries: [],
-      clampedNetworkFlowSlotIndex: 0,
-      interAreaFlows: [
-        {
-          sourceArea: "関西",
-          targetArea: "中国",
-          avgMw: 100,
-          avgAbsMw: 100,
-          peakAbsMw: 200,
-          intertieCount: 1,
-          intertieNames: ["連系線X"],
-        },
-      ],
-    });
-    expect(result).toHaveLength(1);
-    expect(result[0].sourceArea).toBe("関西");
+  it("reports areas without interties separately from missing data", () => {
+    const { interties } = buildDashboardModel(fixture(complete));
+    expect(computeNetImport(interties.lines, "沖縄", 0).reason).toBe("連系線なし");
+  });
+});
+
+describe("snapshots and labels", () => {
+  it("compares generation with demand in the same unit", () => {
+    const model = buildDashboardModel(fixture(complete));
+    expect(buildAreaSnapshot(model, "四国", 0)).toMatchObject({ demandMw: 2000, generationMw: 1000, generationToDemand: 50 });
+    expect(buildAreaSnapshot(model, ALL_AREAS, 0).demandMw).toBe(15_000);
   });
 
-  it("returns empty when all inputs are empty", () => {
-    const result = buildInterAreaFlowTextRows({
-      selectedArea: "全エリア",
-      isMobileViewport: false,
-      filteredIntertieSeries: [],
-      clampedNetworkFlowSlotIndex: 0,
-      interAreaFlows: [],
-    });
-    expect(result).toEqual([]);
+  it("groups areas that share a wide-area reserve block, lowest first", () => {
+    const blocks = buildReserveBlocks(buildDashboardModel(fixture(complete)), 0);
+    expect(blocks).toEqual([{ areas: ["中国", "九州"], rate: 12 }, { areas: ["四国"], rate: 20 }]);
   });
 
-  it("sorts by magnitudeMw descending", () => {
-    const result = buildInterAreaFlowTextRows({
-      selectedArea: "全エリア",
-      isMobileViewport: false,
-      filteredIntertieSeries: baseSeries,
-      clampedNetworkFlowSlotIndex: 3,
-      interAreaFlows: [],
-    });
-    for (let i = 1; i < result.length; i++) {
-      expect(result[i - 1].magnitudeMw).toBeGreaterThanOrEqual(result[i].magnitudeMw);
-    }
+  it("describes the actual direction of a reversed flow", () => {
+    const kanmon = INTERTIE_DEFINITIONS.find((line) => line.name === "関門連系線")!;
+    expect(describeFlow(kanmon, -1400)).toEqual({ from: "九州", to: "中国", absMw: 1400 });
+  });
+
+  it("formats slots as ranges and classifies reserve rates at the boundaries", () => {
+    expect(formatSlotRange(0)).toBe("00:00–00:30");
+    expect(formatSlotRange(47)).toBe("23:30–24:00");
+    expect([2.9, 3, 5, 8].map((rate) => reserveLevel(rate).key)).toEqual(["critical", "serious", "warning", "good"]);
+  });
+
+  it("does not repeat the unit number", () => {
+    expect(buildUnitLabel("柏崎刈羽6号機", "6号機")).toBe("柏崎刈羽6号機");
+    expect(buildUnitLabel("坂出発電所", "1号機")).toBe("坂出発電所 1号機");
   });
 });

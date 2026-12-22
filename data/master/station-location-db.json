@@ -6475,14 +6475,14 @@
         "東京柏崎刈羽"
       ],
       "facilityType": "PS",
-      "address": "東京エリア内（キーワード照合）",
-      "lat": 35.6764,
-      "lon": 139.65,
-      "source": "legacy_area_keyword_hint",
+      "address": "新潟県柏崎市・刈羽村",
+      "lat": 37.429,
+      "lon": 138.602,
+      "source": "manual_approximate",
       "confidence": "medium",
-      "verifiedBy": "hint-migration-script",
-      "verifiedAt": "2026-03-12T06:38:56.597Z",
-      "note": "dashboard-app.tsx のヒント keyword=東京 から抽出。"
+      "verifiedBy": "manual",
+      "verifiedAt": "2026-12-22T00:00:00.000Z",
+      "note": "名称の「東京」に一致して都心の座標になっていたため、発電所の所在地付近（概略）に修正。"
     },
     {
       "area": "東京",

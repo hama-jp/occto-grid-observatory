@@ -33,15 +33,11 @@ export class ChartErrorBoundary extends Component<Props, State> {
         return this.props.fallback;
       }
       return (
-        <div className="flex min-h-[200px] items-center justify-center rounded-2xl border border-rose-200 bg-rose-50/60 p-6 dark:border-rose-800 dark:bg-rose-950/30">
-          <div className="text-center">
-            <p className="text-sm font-medium text-rose-700 dark:text-rose-400">
-              {this.props.sectionName ? `${this.props.sectionName}の` : ""}描画中にエラーが発生しました
-            </p>
-            <p className="mt-1 text-xs text-rose-600/70 dark:text-rose-500/70">
-              {this.state.error?.message ?? "不明なエラー"}
-            </p>
-          </div>
+        <div role="alert" className="rounded-lg bg-sunken p-6 text-center text-sm">
+          <p className="font-medium text-critical">
+            {this.props.sectionName ? `「${this.props.sectionName}」を` : ""}表示できませんでした
+          </p>
+          <p className="mt-1 text-ink-2">ページを再読み込みしてください。</p>
         </div>
       );
     }

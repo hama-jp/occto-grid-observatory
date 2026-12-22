@@ -50,7 +50,7 @@ export default async function Home() {
 
   if (!result.ok) {
     return (
-      <main className="flex min-h-screen items-center justify-center bg-[#f8f9fa] p-6">
+      <main className="flex min-h-screen items-center justify-center bg-canvas p-6">
         <section className="max-w-xl rounded-2xl border border-rose-200 bg-white p-6 text-left shadow-sm">
           <h1 className="text-xl font-semibold text-rose-700">データ未生成です</h1>
           <p className="mt-2 text-sm text-slate-700">{result.message}</p>
