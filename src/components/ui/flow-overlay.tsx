@@ -42,6 +42,9 @@ export function FlowOverlay({ paths, ref }: { paths: FlowPath[]; ref: Ref<FlowOv
       const [pixelWidth, pixelHeight] = [Math.round(width * ratio), Math.round(height * ratio)];
       if (canvas.width !== pixelWidth) canvas.width = pixelWidth;
       if (canvas.height !== pixelHeight) canvas.height = pixelHeight;
+      // 枠に合わせて伸縮させると点や海岸線とずれるため、表示上の大きさもグラフの座標に固定する
+      canvas.style.width = `${pixelWidth / ratio}px`;
+      canvas.style.height = `${pixelHeight / ratio}px`;
       context.setTransform(1, 0, 0, 1, 0, 0);
       context.clearRect(0, 0, pixelWidth, pixelHeight);
       context.setTransform(roam.scaleX * ratio, 0, 0, roam.scaleY * ratio, roam.x * ratio, roam.y * ratio);
@@ -76,7 +79,7 @@ export function FlowOverlay({ paths, ref }: { paths: FlowPath[]; ref: Ref<FlowOv
   }, [paths]);
 
   return (
-    <div className="pointer-events-none absolute inset-0" aria-hidden="true">
+    <div className="pointer-events-none absolute inset-0 overflow-hidden" aria-hidden="true">
       <svg className="absolute inset-0 h-full w-full" fill="none" strokeLinecap="round">
         <g ref={groupRef} data-testid="network-flow-overlay-roam">
           {JAPAN_PATHS.map((island) => (
@@ -87,7 +90,7 @@ export function FlowOverlay({ paths, ref }: { paths: FlowPath[]; ref: Ref<FlowOv
           ))}
         </g>
       </svg>
-      <canvas ref={canvasRef} className="absolute inset-0 h-full w-full" />
+      <canvas ref={canvasRef} className="absolute left-0 top-0 max-w-none" />
     </div>
   );
 }
