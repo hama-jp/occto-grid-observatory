@@ -66,6 +66,8 @@ export type {
 export {
   DEFAULT_NETWORK_OVERLAY_VIEWPORT,
   attachNetworkFlowChartRoamHook,
+  computeMainlandView,
+  fitNetworkChartToMainland,
   readNetworkOverlayViewport,
   normalizeNetworkOverlayTransformPart,
   areNetworkOverlayViewportsEqual,

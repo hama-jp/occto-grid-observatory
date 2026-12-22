@@ -62,8 +62,8 @@ export const AREA_LAYOUT_BOUND_FALLBACKS: Record<string, { xMin: number; xMax: n
 export const AREA_DISPLAY_ORDER = ["北海道", "東北", "東京", "中部", "北陸", "関西", "中国", "四国", "九州", "沖縄"];
 
 export const MAP_VIEWBOX = {
-  // JAPAN_GEO_BOUNDS を、北緯37度付近の縦横比に近づけた寸法
-  width: 724,
+  // 日本の緯度経度範囲を、北緯36度付近の縦横比に近づけた寸法
+  width: 780,
   height: 800,
   padding: 30,
 };
@@ -118,18 +118,16 @@ export const INTERTIE_DEFINITIONS: IntertieDefinition[] = [
 export const INTERTIE_FENCE_NAMES = ["北陸フェンス", "中部フェンス", "関西フェンス"];
 
 export const JAPAN_GEO_BOUNDS = {
-  latMin: 30.0,
+  latMin: 24.0,
   latMax: 45.8,
-  lonMin: 128.3,
-  lonMax: 146.0,
+  lonMin: 122.8,
+  lonMax: 146.2,
 };
 
-/** 本土を大きく描くため、南西諸島は日本海側の空いた場所へ移して描く */
-export const SOUTHWEST_ISLANDS_INSET = {
-  latMax: 29.5,
-  lonMax: 131,
-  latShift: 15.2,
-  lonShift: 6.2,
-  /** 枠（元の緯度経度） */
-  frame: { latMin: 25.5, latMax: 28.9, lonMin: 126.6, lonMax: 130.6 },
+/** 送電網マップの初期表示範囲（北海道〜九州）。沖縄は本土と系統がつながっていないため含めない */
+export const MAINLAND_GEO_BOUNDS = {
+  latMin: 30.9,
+  latMax: 45.6,
+  lonMin: 129.3,
+  lonMax: 145.9,
 };

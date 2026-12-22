@@ -3,7 +3,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { EmptyState, Legend, Panel } from "@/components/ui/dashboard-ui";
 import { ResponsiveECharts } from "@/components/ui/responsive-echarts";
-import { SOUTHWEST_ISLANDS_INSET } from "@/lib/constants";
 import { flowRampColor, formatMw } from "@/lib/chart-options/shared";
 import { formatSlotRange, type DashboardModel } from "@/lib/dashboard-computations";
 import {
@@ -11,8 +10,8 @@ import {
   attachNetworkFlowChartRoamHook,
   buildJapanGuideSvgPaths,
   DEFAULT_NETWORK_OVERLAY_VIEWPORT,
+  fitNetworkChartToMainland,
   formatSvgMatrixTransform,
-  geoToCanvas,
   isNetworkPowerPlantSource,
   readNetworkOverlayViewport,
   type NetworkFlowChartHostElement,
@@ -22,8 +21,6 @@ import { buildFlowNetworkOption, buildFlowNetworkTopology } from "@/lib/network-
 
 const JAPAN_PATHS = buildJapanGuideSvgPaths();
 const INTERTIE_COLOR = "#f47230";
-const INSET_TOP_LEFT = geoToCanvas(SOUTHWEST_ISLANDS_INSET.frame.latMax, SOUTHWEST_ISLANDS_INSET.frame.lonMin);
-const INSET_BOTTOM_RIGHT = geoToCanvas(SOUTHWEST_ISLANDS_INSET.frame.latMin, SOUTHWEST_ISLANDS_INSET.frame.lonMax);
 
 export function GridMap({ model, slot, isDark }: { model: DashboardModel; slot: number; isDark: boolean }) {
   const hostRef = useRef<NetworkFlowChartHostElement | null>(null);
@@ -84,7 +81,7 @@ export function GridMap({ model, slot, isDark }: { model: DashboardModel; slot: 
       title="送電網マップ"
       slot={slot}
       testId="grid-map-panel"
-      note="両端の変電所を特定できた線だけを描いています。位置は概略で、南西諸島は左上の枠内に移して描いています。発電所がどの変電所につながるかは公開データで確定できないため、線では結んでいません。ドラッグで移動、ホイールで拡大できます。"
+      note="両端の変電所を特定できた線だけを描いています。位置は概略です。発電所がどの変電所につながるかは公開データで確定できないため、線では結んでいません。ドラッグで移動、ホイールで拡大できます。本土と系統がつながっていない沖縄は、地図を右上へドラッグすると見られます。"
     >
       {!published ? <EmptyState>この時刻の潮流は、まだ公表されていません。</EmptyState> : (
         <>
@@ -100,7 +97,7 @@ export function GridMap({ model, slot, isDark }: { model: DashboardModel; slot: 
             <ResponsiveECharts
               option={option}
               style={{ height: "100%" }}
-              onChartReady={register}
+              onChartReady={(chart) => { fitNetworkChartToMainland(chart); register(chart); }}
               onEvents={{
                 finished: (_event: unknown, chart: unknown) => register(chart),
                 graphRoam: (_event: unknown, chart: unknown) => register(chart),
@@ -118,16 +115,6 @@ export function GridMap({ model, slot, isDark }: { model: DashboardModel; slot: 
                 {JAPAN_PATHS.map((island) => (
                   <path key={island.name} d={island.d} fill="var(--ink-2)" fillOpacity={0.07} stroke="var(--ink-2)" strokeOpacity={0.3} vectorEffect="non-scaling-stroke" />
                 ))}
-                <rect
-                  data-testid="southwest-islands-inset"
-                  x={INSET_TOP_LEFT.x}
-                  y={INSET_TOP_LEFT.y}
-                  width={INSET_BOTTOM_RIGHT.x - INSET_TOP_LEFT.x}
-                  height={INSET_BOTTOM_RIGHT.y - INSET_TOP_LEFT.y}
-                  stroke="var(--ink-2)"
-                  strokeOpacity={0.3}
-                  vectorEffect="non-scaling-stroke"
-                />
                 {[...majorFlowAnimationPaths, ...intertieAnimationPaths].map((path) => {
                   const color = path.kind === "intertie" ? INTERTIE_COLOR : flowRampColor(path.magnitude, isDark);
                   return (

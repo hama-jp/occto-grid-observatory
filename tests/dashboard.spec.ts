@@ -142,8 +142,7 @@ test("grid map fills its panel and keeps map marks small when zoomed", async ({ 
   await waitForChartSurface(chart);
   const [panelBox, chartBox] = [await page.getByTestId("grid-map-panel").boundingBox(), await chart.boundingBox()];
   expect(chartBox!.width).toBeGreaterThan(panelBox!.width * 0.9);
-  await expect(page.getByTestId("southwest-islands-inset")).toBeVisible();
-  const unscaled = await page.getByTestId("network-flow-overlay-roam").locator("path, rect").evaluateAll(
+  const unscaled = await page.getByTestId("network-flow-overlay-roam").locator("path").evaluateAll(
     (nodes) => nodes.filter((node) => node.getAttribute("vector-effect") !== "non-scaling-stroke").length,
   );
   expect(unscaled).toBe(0);
@@ -198,6 +197,15 @@ test("network overlay tracks graph roam transforms", async ({ page }) => {
   });
 
   await expect.poll(async () => await overlayRoam.getAttribute("transform")).not.toBe(beforeZoomTransform);
+
+  // 時刻を変えても、利用者が動かした位置と倍率を保つ
+  await page.waitForTimeout(600);
+  const roamed = await overlayRoam.getAttribute("transform");
+  const slotLabel = await page.getByTestId("selected-slot").innerText();
+  await page.getByRole("slider").press("ArrowLeft");
+  await expect(page.getByTestId("selected-slot")).not.toHaveText(slotLabel);
+  await page.waitForTimeout(800);
+  expect(await overlayRoam.getAttribute("transform")).toBe(roamed);
 });
 
 test("chart panels keep visible signal", async ({ page }) => {

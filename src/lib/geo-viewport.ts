@@ -2,7 +2,8 @@
  * Network overlay viewport management — ECharts integration for pan/zoom.
  */
 
-import { MAP_VIEWBOX } from "./constants";
+import { MAINLAND_GEO_BOUNDS, MAP_VIEWBOX } from "./constants";
+import { geoToCanvas } from "./geo-coordinates";
 
 // ---------------------------------------------------------------------------
 // Types
@@ -98,6 +99,36 @@ export function attachNetworkFlowChartRoamHook(chart: unknown, element: NetworkF
       ...payload,
     });
   };
+}
+
+/** 北海道〜九州が表示領域に収まる最大の倍率と中心を求める */
+export function computeMainlandView(width: number, height: number): { center: [number, number]; zoom: number } {
+  const margin = 16;
+  const topLeft = geoToCanvas(MAINLAND_GEO_BOUNDS.latMax, MAINLAND_GEO_BOUNDS.lonMin);
+  const bottomRight = geoToCanvas(MAINLAND_GEO_BOUNDS.latMin, MAINLAND_GEO_BOUNDS.lonMax);
+  const wholeScale = Math.min(width / MAP_VIEWBOX.width, height / MAP_VIEWBOX.height);
+  const mainlandScale = Math.min(
+    (width - margin * 2) / (bottomRight.x - topLeft.x),
+    (height - margin * 2) / (bottomRight.y - topLeft.y),
+  );
+  return {
+    center: [(topLeft.x + bottomRight.x) / 2, (topLeft.y + bottomRight.y) / 2],
+    zoom: mainlandScale / wholeScale,
+  };
+}
+
+/** 初回だけ初期表示範囲を設定する。以後の時刻変更では、利用者が動かした位置を保つ */
+export function fitNetworkChartToMainland(chart: unknown): void {
+  const instance = chart as {
+    getWidth: () => number;
+    getHeight: () => number;
+    getOption: () => { series?: Array<{ type?: string }> };
+    setOption: (option: Record<string, unknown>) => void;
+  };
+  const view = computeMainlandView(instance.getWidth(), instance.getHeight());
+  instance.setOption({
+    series: (instance.getOption().series ?? []).map((series) => (series.type === "graph" ? { type: "graph", ...view } : { type: series.type })),
+  });
 }
 
 export function readNetworkOverlayViewport(chart: unknown): NetworkOverlayViewport | null {

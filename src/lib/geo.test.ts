@@ -12,6 +12,7 @@ import {
   isConverterStationName,
   isNetworkPowerPlantSource,
   geoToCanvas,
+  computeMainlandView,
   clampPointToMapBounds,
   buildSvgQuadraticPath,
   formatSvgMatrixTransform,
@@ -222,12 +223,26 @@ describe("geoToCanvas", () => {
     const west = geoToCanvas(35, 125);
     expect(east.x).toBeGreaterThan(west.x);
   });
-  test("draws Okinawa in the inset, away from Kyushu and inside the map", () => {
-    const naha = geoToCanvas(26.21, 127.68);
-    const kagoshima = geoToCanvas(31.6, 130.55);
-    expect(naha.y).toBeLessThan(kagoshima.y);
-    expect(naha.x).toBeGreaterThan(MAP_VIEWBOX.padding);
-    expect(naha.y).toBeGreaterThan(MAP_VIEWBOX.padding);
+});
+
+// ---------- computeMainlandView ----------
+describe("computeMainlandView", () => {
+  test.each([[1334, 692], [1014, 592], [332, 369]])("fits Hokkaido to Kyushu, leaving Okinawa outside (%i x %i)", (width, height) => {
+    const { center, zoom } = computeMainlandView(width, height);
+    const scale = zoom * Math.min(width / MAP_VIEWBOX.width, height / MAP_VIEWBOX.height);
+    const toScreen = (lat: number, lon: number) => {
+      const point = geoToCanvas(lat, lon);
+      return { x: width / 2 + (point.x - center[0]) * scale, y: height / 2 + (point.y - center[1]) * scale };
+    };
+    const nemuro = toScreen(43.38, 145.8);
+    const wakkanai = toScreen(45.52, 141.94);
+    const satamisaki = toScreen(30.99, 130.66);
+    expect(zoom).toBeGreaterThan(1.2);
+    expect(nemuro.x).toBeLessThan(width);
+    expect(wakkanai.y).toBeGreaterThan(0);
+    expect(satamisaki.x).toBeGreaterThan(0);
+    expect(satamisaki.y).toBeLessThan(height);
+    expect(toScreen(26.21, 127.68).y).toBeGreaterThan(height);
   });
 });
 
