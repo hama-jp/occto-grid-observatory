@@ -125,7 +125,8 @@ function distanceToSegment(px: number, py: number, a: Point, b: Point): number {
 
 /**
  * 画面上の位置（px）に最も近い設備の key を返す。
- * 点の上なら点、そうでなければ近くの線、それもなければ少し離れた点を選ぶ。
+ * 点の上なら点を選ぶ。点から外れていれば、線と点のうち近いほうを選ぶ。
+ * 外れた点を優先すると、線を指しているのに隣の変電所の線が強調され、位置がずれて見える。
  */
 export function findHoverKey(
   spots: HoverSpot[],
@@ -145,7 +146,7 @@ export function findHoverKey(
     const gap = Math.hypot(candidate.x - px, candidate.y - py) * scale - candidate.radius;
     if (gap < spotGap) [spot, spotGap] = [candidate, gap];
   }
-  if (spot && spotGap <= tolerance / 2) return spot.key;
+  if (spot && spotGap <= 0) return spot.key;
 
   let line: HoverLine | null = null;
   let lineGap = Infinity;
@@ -155,8 +156,8 @@ export function findHoverKey(
       if (gap < lineGap) [line, lineGap] = [candidate, gap];
     }
   }
-  if (line && lineGap <= tolerance) return line.key;
-  return spot && spotGap <= tolerance ? spot.key : null;
+  if (Math.min(lineGap, spotGap) > tolerance) return null;
+  return (lineGap <= spotGap ? line?.key : spot?.key) ?? null;
 }
 
 const limitRows = (rows: HoverRow[], max: number, unit: string): Pick<HoverSection, "rows" | "more"> =>

@@ -49,6 +49,15 @@ describe("findHoverKey", () => {
     expect(keyAt(3, 50)).toBe(lines[2].key);
     expect(keyAt(50, 50)).toBeNull();
   });
+
+  it("prefers the line under the pointer to a mark beside it", () => {
+    // 点 P2 の縁から 2px 離れた位置を線が通る
+    const beside = buildHoverLines({ intra: [intra("丙線", A, C, 10, [[0, 97.5], [50, 97.5], [200, 97.5]])], interties: [] }, model, 0);
+    const at = (y: number) => findHoverKey(spots, beside, roam, { x: 210, y: y * 2 + 20 });
+    expect(at(97.5)).toBe(beside[0].key);
+    expect(at(99)).toBe(spots.at(-1)!.key);
+    expect(at(103)).toBe(spots.at(-1)!.key);
+  });
 });
 
 describe("describeHover", () => {
