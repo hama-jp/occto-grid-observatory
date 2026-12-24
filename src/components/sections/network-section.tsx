@@ -3,6 +3,7 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { EmptyState, Legend, Panel } from "@/components/ui/dashboard-ui";
 import { FlowOverlay, type FlowOverlayHandle } from "@/components/ui/flow-overlay";
+import { MapHover, type MapHoverHandle } from "@/components/ui/map-hover";
 import { ResponsiveECharts } from "@/components/ui/responsive-echarts";
 import { flowRampColor, formatMw } from "@/lib/chart-options/shared";
 import { formatSlotRange, type DashboardModel } from "@/lib/dashboard-computations";
@@ -14,6 +15,7 @@ import {
   type NetworkFlowChartHostElement,
 } from "@/lib/geo";
 import { buildFlowNetworkOption, buildFlowNetworkTopology } from "@/lib/network-flow-builder";
+import { buildHoverLines, buildHoverSpots, buildPlantOutputs } from "@/lib/network-hover";
 
 /** 点と灰色の線は作り直しに時間がかかるため、時刻の操作が落ち着いてから更新する */
 const CHART_UPDATE_DELAY_MS = 250;
@@ -22,6 +24,7 @@ const INTERTIE_COLOR = "#f47230";
 export const GridMap = memo(function GridMap({ model, slot, isDark }: { model: DashboardModel; slot: number; isDark: boolean }) {
   const hostRef = useRef<NetworkFlowChartHostElement | null>(null);
   const overlayRef = useRef<FlowOverlayHandle | null>(null);
+  const hoverRef = useRef<MapHoverHandle | null>(null);
 
   const { data } = model;
   const published = slot < model.flowSlots;
@@ -50,16 +53,19 @@ export const GridMap = memo(function GridMap({ model, slot, isDark }: { model: D
     }),
     [data, interties, lineSeries],
   );
-  const { option, majorFlowAnimationPaths, intertieAnimationPaths } = useMemo(
+  const { option, majorFlowAnimationPaths, intertieAnimationPaths, hoverLines } = useMemo(
     () => buildFlowNetworkOption(topology, {
       lineSeries,
       filteredIntertieSeries: interties,
       clampedNetworkFlowSlotIndex: slot,
-      selectedFlowDateTimeLabel: formatSlotRange(slot),
       isDark,
     }),
     [topology, lineSeries, interties, slot, isDark],
   );
+
+  const spots = useMemo(() => buildHoverSpots(topology), [topology]);
+  const lines = useMemo(() => buildHoverLines(hoverLines, model, slot), [hoverLines, model, slot]);
+  const outputs = useMemo(() => buildPlantOutputs(model, slot), [model, slot]);
 
   const [chartOption, setChartOption] = useState(option);
   useEffect(() => {
@@ -80,7 +86,9 @@ export const GridMap = memo(function GridMap({ model, slot, isDark }: { model: D
   const register = useCallback((chart: unknown) => {
     attachNetworkFlowChartRoamHook(chart, hostRef.current);
     const next = readNetworkOverlayViewport(chart);
-    if (next) overlayRef.current?.setViewport(next);
+    if (!next) return;
+    overlayRef.current?.setViewport(next);
+    hoverRef.current?.setViewport(next);
   }, []);
   useEffect(() => {
     const host = hostRef.current;
@@ -94,7 +102,7 @@ export const GridMap = memo(function GridMap({ model, slot, isDark }: { model: D
       title="送電網マップ"
       slot={slot}
       testId="grid-map-panel"
-      note="両端の変電所を特定できた線だけを描いています。位置は概略です。発電所がどの変電所につながるかは公開データで確定できないため、線では結んでいません。ドラッグで移動、ホイールで拡大できます。本土と系統がつながっていない沖縄は、地図を右上へドラッグすると見られます。"
+      note="両端の変電所を特定できた線だけを描いています。位置は概略です。発電所がどの変電所につながるかは公開データで確定できないため、線では結んでいません。設備や線を指すと、選択中の時刻の値を表示します（タッチ画面ではタップ）。変電所の流入・流出は、この図に描いた線だけの合計です。ドラッグで移動、ホイールで拡大できます。本土と系統がつながっていない沖縄は、地図を右上へドラッグすると見られます。"
     >
       {!published ? <EmptyState>この時刻の潮流は、まだ公表されていません。</EmptyState> : (
         <>
@@ -117,6 +125,7 @@ export const GridMap = memo(function GridMap({ model, slot, isDark }: { model: D
               }}
             />
             <FlowOverlay ref={overlayRef} paths={flowPaths} />
+            <MapHover ref={hoverRef} hostRef={hostRef} spots={spots} lines={lines} outputs={outputs} timeLabel={formatSlotRange(slot)} />
           </div>
         </>
       )}
