@@ -245,6 +245,34 @@ test("grid map marks stay aligned with the coastline while playing and zooming",
   }
 });
 
+test("hovering the grid map shows values for the selected time", async ({ page }) => {
+  await waitForDashboardReady(page, "?view=grid&time=1200");
+  const chart = page.getByTestId("network-flow-chart");
+  const tooltip = page.getByTestId("grid-map-tooltip");
+  await waitForChartSurface(chart);
+  await chart.scrollIntoViewIfNeeded();
+  await page.waitForTimeout(1200);
+
+  // 線の中点から少しずらした位置でも、値が出る
+  const target = await chart.evaluate((host) => {
+    const rect = host.getBoundingClientRect();
+    const paths = Array.from(host.querySelectorAll<SVGPathElement>('[data-testid="network-flow-overlay-roam"] path[d*="Q"]'));
+    const longest = paths.sort((a, b) => b.getTotalLength() - a.getTotalLength())[0];
+    const middle = longest.getPointAtLength(longest.getTotalLength() / 2).matrixTransform(longest.getScreenCTM()!);
+    return { x: middle.x, y: middle.y + 4, left: rect.left, bottom: rect.bottom };
+  });
+  await page.mouse.move(target.x, target.y);
+  await expect(tooltip).toContainText("12:00–12:30");
+  await expect(tooltip).toContainText("MW");
+
+  // 指したまま時刻を変えると、その時刻の表示に変わる
+  await page.getByRole("slider").press("ArrowRight");
+  await expect(tooltip).toContainText("12:30–13:00");
+
+  await page.mouse.move(target.left + 5, target.bottom - 5);
+  await expect(tooltip).toHaveCount(0);
+});
+
 test("flow dashes keep the chart scale and the chart recovers from a stale size", async ({ page }) => {
   await waitForDashboardReady(page);
   await openView(page, "送電網");

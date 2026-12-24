@@ -12,9 +12,9 @@
 
 import type { DashboardData } from "@/lib/dashboard-types";
 import { MAX_ANIMATED_FLOW_LINES_PER_AREA, MAP_VIEWBOX } from "@/lib/constants";
-import { numberFmt, decimalFmt, formatVoltageKv } from "@/lib/formatters";
-import { parseDirection } from "@/lib/geo-coordinates";
+import { buildCurvedLineCoords } from "@/lib/geo-svg";
 import type { NetworkAnimationPath } from "@/lib/geo-viewport";
+import type { NetworkLink } from "@/lib/network-flow-data";
 import {
   extractIntraAreaLinks,
   extractIntertieData,
@@ -54,7 +54,6 @@ export type NetworkFlowSlotParams = {
   lineSeries: DashboardData["flows"]["lineSeries"];
   filteredIntertieSeries: NetworkFlowTopologyParams["filteredIntertieSeries"];
   clampedNetworkFlowSlotIndex: number;
-  selectedFlowDateTimeLabel: string;
   isDark?: boolean;
   maxAnimatedFlowLinesPerArea?: number;
 };
@@ -74,6 +73,18 @@ export type FlowNetworkResult = {
   option: Record<string, unknown>;
   majorFlowAnimationPaths: NetworkAnimationPath[];
   intertieAnimationPaths: NetworkAnimationPath[];
+  /** 指した線を探すための形。両端は潮流の向きに並ぶ */
+  hoverLines: {
+    intra: Array<NetworkLink & { coords: Array<[number, number]> }>;
+    interties: Array<{
+      from: string;
+      to: string;
+      sourceArea: string;
+      targetArea: string;
+      names: string[];
+      coords: Array<[number, number]>;
+    }>;
+  };
 };
 
 export type { NetworkLink } from "@/lib/network-flow-data";
@@ -182,7 +193,6 @@ export function buildFlowNetworkOption(
     lineSeries,
     filteredIntertieSeries,
     clampedNetworkFlowSlotIndex,
-    selectedFlowDateTimeLabel,
     isDark = false,
     maxAnimatedFlowLinesPerArea = MAX_ANIMATED_FLOW_LINES_PER_AREA,
   } = params;
@@ -217,55 +227,7 @@ export function buildFlowNetworkOption(
   const option = {
     // 点だけが遅れて動くと、重ねて描く海岸線・潮流の線とずれるため、動きを付けない
     animation: false,
-    tooltip: {
-      trigger: "item",
-      confine: true,
-      formatter: (params: {
-        dataType: "node" | "edge";
-        name: string;
-        data: {
-          kind?: "intra";
-          value: number;
-          area?: string;
-          lineName?: string;
-          voltageKv?: string;
-          positiveDirection?: string;
-          peakAbsMw?: number;
-          nodeType?: "ss" | "power" | "converter";
-          sourceType?: string;
-          dailyKwh?: number;
-          maxOutputManKw?: number;
-        };
-      }) => {
-        if (params.dataType === "edge") {
-          const voltageText = formatVoltageKv(params.data.voltageKv);
-          const direction = parseDirection(params.data.positiveDirection ?? "");
-          const route = direction
-            ? params.data.value >= 0
-              ? `${direction.source} → ${direction.target}`
-              : `${direction.target} → ${direction.source}`
-            : "";
-          return `${params.data.area} | ${params.data.lineName}${voltageText ? `（${voltageText}）` : ""}<br/>${route}<br/>${selectedFlowDateTimeLabel}: <b>${numberFmt.format(
-            Math.round(Math.abs(params.data.value)),
-          )} MW</b><br/>当日最大: ${numberFmt.format(params.data.peakAbsMw ?? 0)} MW`;
-        }
-        if (params.data.nodeType === "power") {
-          return `${params.data.area} | ${params.name}<br/>区分: 電源<br/>1日平均出力: ${decimalFmt.format(
-            params.data.value,
-          )} MW<br/>方式: ${params.data.sourceType ?? "不明"}<br/>当日最大（定格ではない）: ${numberFmt.format(
-            Math.round((params.data.maxOutputManKw ?? 0) * 10),
-          )} MW`;
-        }
-        if (params.data.nodeType === "converter") {
-          return `${params.data.area} | ${params.name}<br/>区分: 変換所<br/>接続本数: ${numberFmt.format(
-            params.data.value,
-          )} 本`;
-        }
-        return `${params.data.area ?? "不明"} | ${params.name}<br/>接続本数: ${numberFmt.format(
-          params.data.value,
-        )} 本`;
-      },
-    },
+    // 指した設備の表示は network-hover.ts で行う。細い線や小さい点は ECharts の判定では拾いにくい
     series: [
       {
         type: "graph",
@@ -299,17 +261,26 @@ export function buildFlowNetworkOption(
         labelLayout: {
           hideOverlap: true,
         },
-        emphasis: {
-          focus: "adjacency",
-          lineStyle: {
-            opacity: 0.95,
-          },
-        },
+        silent: true,
       },
     ],
   };
 
-  return { option, majorFlowAnimationPaths, intertieAnimationPaths };
+  const hoverLines: FlowNetworkResult["hoverLines"] = {
+    intra: renderedLinks.flatMap((link) => {
+      const from = nodePointById.get(link.source);
+      const to = nodePointById.get(link.target);
+      return from && to ? [{ ...link, coords: buildCurvedLineCoords(from, to, link.lineStyle.curveness) }] : [];
+    }),
+    interties: [
+      ...intertieFacilityLineData.map((line) => ({ ...line, from: line.sourceNodeId, to: line.targetNodeId })),
+      ...intertieBridgeLineData.map((line) => ({ ...line, from: line.sourceArea, to: line.targetArea })),
+    ].map(({ from, to, sourceArea, targetArea, intertieNames, coords }) => ({
+      from, to, sourceArea, targetArea, names: Array.from(intertieNames), coords,
+    })),
+  };
+
+  return { option, majorFlowAnimationPaths, intertieAnimationPaths, hoverLines };
 }
 
 /**
